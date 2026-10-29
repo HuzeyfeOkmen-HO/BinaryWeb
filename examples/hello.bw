@@ -1,0 +1,8 @@
+// Copyright (C) 2026 Binary Web Compiler contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Licensed under GNU GPL version 3 or (at your option) any later version.
+
+// BWPkg download and AOT test
+InitBW();
+Console.Print("Binary Web üzerinden çalıştı.");
+FinishBW();
