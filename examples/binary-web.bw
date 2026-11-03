@@ -1,0 +1,79 @@
+site "Binary Web" {
+  theme {
+    background: "#070B14";
+    surface: "#0C1422";
+    foreground: "#F3F7FF";
+    muted: "#AAB8CC";
+    accent: "#48B8FF";
+    font: "Inter";
+  }
+
+  page "/" {
+    title "Binary Web — The Web, Recompiled.";
+    section hero {
+      eyebrow "A NEW FOUNDATION FOR THE WEB";
+      heading "The Web, Recompiled.";
+      text "A binary-native approach to building, delivering and executing web experiences.";
+      button "Explore BW" -> "/architecture";
+      button "Developer guide" -> "/developer";
+    }
+    section architecture {
+      heading "Built from a different foundation.";
+      card "Ahead-of-time compilation" {
+        text "Compile BW source before execution.";
+      }
+      card "A shared binary representation" {
+        text "A validated intermediate representation for tooling and targets.";
+      }
+      card "Security by design" {
+        text "A sandbox is a design goal; it is not yet implemented.";
+      }
+    }
+    section start {
+      heading "Build your first BW site.";
+      text "One language for structure, styling, and interaction.";
+      button "Read the architecture" -> "/architecture";
+      button "Developer guide" -> "/developer";
+    }
+  }
+
+  page "/architecture" {
+    title "Architecture — Binary Web";
+    section overview {
+      eyebrow "SYSTEM DESIGN";
+      heading "A different foundation.";
+      text "BW aims to bring page structure, appearance, and interaction into one native language.";
+      card "BW Language" { text "A single source model for the site experience."; }
+      card "BWIR" { text "A validated, versioned intermediate representation."; }
+      card "AOT" { text "Ahead-of-time compilation for eligible program logic."; }
+      card "Runtime" { text "A dedicated renderer and capability-limited execution environment."; }
+    }
+    section safety {
+      heading "Designed for explicit boundaries.";
+      text "The sandbox and signed public package trust model are future requirements, not completed features.";
+    }
+  }
+
+  page "/developer" {
+    title "Developer — Binary Web";
+    section start {
+      eyebrow "BUILD WITH BW";
+      heading "Your source. One language.";
+      text "Write a BW site, validate it with BWCC, then package it for a BW runtime.";
+      card "1. Create" { text "Describe pages, sections, content, theme and navigation."; }
+      card "2. Validate" { text "Catch unknown statements and malformed routes early."; }
+      card "3. Package" { text "Emit a versioned BWSITE package for the future browser runtime."; }
+    }
+  }
+
+  page "/downloads" {
+    title "Downloads — Binary Web";
+    section releases {
+      eyebrow "EXPERIMENTAL PREVIEW";
+      heading "Early tools. Open development.";
+      text "The compiler profile is experimental. A production browser runtime and global resolver are not available yet.";
+      button "Developer guide" -> "/developer";
+      button "Architecture" -> "/architecture";
+    }
+  }
+}

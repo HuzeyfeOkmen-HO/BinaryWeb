@@ -26,10 +26,13 @@
 
 #include <ctype.h>
 #include <inttypes.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 
 #define BWC_IDENTIFIER_MAX 63U
+
+static_assert(BWC_IDENTIFIER_MAX >= 1U, "BWC_IDENTIFIER_MAX must be at least 1");
 
 typedef struct {
     const char *source;
@@ -45,7 +48,7 @@ typedef struct {
     BwcBuffer *ir;
 } Parser;
 
-static void parser_error(const Parser *parser, const char *message)
+static void parser_error(const Parser *const parser, const char *const message)
 {
     (void)fprintf(stderr, "%s:%zu:%zu: error: %s\n",
                   parser->path, parser->line, parser->column, message);
@@ -56,7 +59,7 @@ static bool at_end(const Parser *parser)
     return parser->position >= parser->length;
 }
 
-static void advance(Parser *parser)
+static void advance(Parser *const parser)
 {
     if (at_end(parser)) {
         return;
@@ -70,7 +73,7 @@ static void advance(Parser *parser)
     }
 }
 
-static void skip_trivia(Parser *parser)
+static void skip_trivia(Parser *const parser)
 {
     for (;;) {
         while (!at_end(parser) &&
@@ -89,7 +92,7 @@ static void skip_trivia(Parser *parser)
     }
 }
 
-static bool expect_character(Parser *parser, char expected)
+static bool expect_character(Parser *const parser, const char expected)
 {
     skip_trivia(parser);
     if (at_end(parser) || parser->source[parser->position] != expected) {
@@ -102,7 +105,7 @@ static bool expect_character(Parser *parser, char expected)
     return true;
 }
 
-static bool parse_identifier(Parser *parser, char *output, size_t output_size)
+static bool parse_identifier(Parser *const parser, char *const output, const size_t output_size)
 {
     skip_trivia(parser);
     if (at_end(parser)) {
@@ -138,14 +141,14 @@ static bool parse_identifier(Parser *parser, char *output, size_t output_size)
     return true;
 }
 
-static bool parse_empty_call(Parser *parser)
+static bool parse_empty_call(Parser *const parser)
 {
     return expect_character(parser, '(') &&
            expect_character(parser, ')') &&
            expect_character(parser, ';');
 }
 
-static bool parse_string_call(Parser *parser, BwcBuffer *text)
+static bool parse_string_call(Parser *const parser, BwcBuffer *const text)
 {
     if (!expect_character(parser, '(')) {
         return false;
@@ -210,7 +213,7 @@ static bool parse_string_call(Parser *parser, BwcBuffer *text)
     return expect_character(parser, ')') && expect_character(parser, ';');
 }
 
-static bool emit_opcode(Parser *parser, uint8_t opcode)
+static bool emit_opcode(Parser *const parser, const uint8_t opcode)
 {
     if (bwc_buffer_append_u8(parser->ir, opcode)) {
         return true;
@@ -219,7 +222,7 @@ static bool emit_opcode(Parser *parser, uint8_t opcode)
     return false;
 }
 
-static bool emit_string_opcode(Parser *parser, uint8_t opcode, const BwcBuffer *text)
+static bool emit_string_opcode(Parser *const parser, const uint8_t opcode, const BwcBuffer *const text)
 {
     if (text->length > UINT32_MAX) {
         parser_error(parser, "string is too large for the BWIR format");
@@ -234,7 +237,7 @@ static bool emit_string_opcode(Parser *parser, uint8_t opcode, const BwcBuffer *
     return true;
 }
 
-static bool parse_program(Parser *parser)
+static bool parse_program(Parser *const parser)
 {
     while (true) {
         skip_trivia(parser);

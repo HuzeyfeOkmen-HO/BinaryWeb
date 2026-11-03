@@ -1,0 +1,5 @@
+site "Invalid" {
+  page "/" {
+    javascript "this should not be accepted";
+  }
+}

@@ -24,6 +24,7 @@
 #include "bwc/util.h"
 
 #include <limits.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 #include <zlib.h>
@@ -32,8 +33,8 @@ static const uint8_t package_magic[8] = {
     'B', 'W', 'P', 'K', 'G', '\r', '\n', 0x1aU
 };
 
-bool bwc_package_write(const char *path, const uint8_t *ir, size_t ir_length,
-                       bool debug_enabled)
+bool bwc_package_write(const char *const path, const uint8_t *const ir, const size_t ir_length,
+                       const bool debug_enabled)
 {
     if (ir == nullptr || ir_length < 8U || ir_length > BWC_MAX_PAYLOAD_SIZE ||
         memcmp(ir, "BWIR", 4U) != 0) {
@@ -103,7 +104,7 @@ bool bwc_package_write(const char *path, const uint8_t *ir, size_t ir_length,
     return success;
 }
 
-bool bwc_package_load(const char *path, BwcPackage *package_out)
+bool bwc_package_load(const char *const path, BwcPackage *const package_out)
 {
     *package_out = (BwcPackage){ 0 };
     uint8_t *file = nullptr;
@@ -192,7 +193,7 @@ bool bwc_package_load(const char *path, BwcPackage *package_out)
     return true;
 }
 
-void bwc_package_free(BwcPackage *package)
+void bwc_package_free(BwcPackage *const package)
 {
     if (package == nullptr) {
         return;

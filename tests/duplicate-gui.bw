@@ -1,0 +1,5 @@
+site "Duplicate GUI" {
+  GUI.CreateBWSite();
+  GUI.CreateBWSite();
+  page "/" { heading "No"; }
+}

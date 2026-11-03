@@ -1,0 +1,4 @@
+site "Missing GUI" {
+  domain "missing.binaryweb.test";
+  page "/" { heading "No GUI init"; }
+}

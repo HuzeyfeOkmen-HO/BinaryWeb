@@ -1,0 +1,6 @@
+site "Duplicate" {
+  GUI.CreateBWSite();
+  domain "one.binaryweb.test";
+  domain "ONE.BINARYWEB.TEST";
+  page "/" { heading "No"; }
+}

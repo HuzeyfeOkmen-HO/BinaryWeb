@@ -1,0 +1,4 @@
+# Local development registry for BW Resolver v0.1.
+# Format: canonical-host | package-path | package-sha256
+# This file is illustrative and is NOT a globally trusted registry.
+bw.binaryweb.com | dist/binary-web.bwsite | UNSET

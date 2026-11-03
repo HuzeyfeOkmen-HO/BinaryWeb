@@ -25,13 +25,14 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
-bool bwc_wait_for_process(pid_t process_id, int *status_out)
+bool bwc_wait_for_process(const pid_t process_id, int *const status_out)
 {
     for (;;) {
         const pid_t result = waitpid(process_id, status_out, 0);
@@ -45,7 +46,7 @@ bool bwc_wait_for_process(pid_t process_id, int *status_out)
     }
 }
 
-static bool write_fd_all(int fd, const char *data, size_t length)
+static bool write_fd_all(const int fd, const char *const data, const size_t length)
 {
     size_t offset = 0U;
     while (offset < length) {
@@ -64,7 +65,7 @@ static bool write_fd_all(int fd, const char *data, size_t length)
     return true;
 }
 
-static bool compiler_accepts(const char *standard_flag)
+static bool compiler_accepts(const char *const standard_flag)
 {
     static const char probe[] =
         "int main(void) { void *pointer = nullptr; return pointer != nullptr; }\n";
@@ -117,8 +118,8 @@ const char *bwc_select_c_standard(void)
     return nullptr;
 }
 
-bool bwc_compile_c_file(const char *source_path, const char *output_path,
-                        const char *standard_flag)
+bool bwc_compile_c_file(const char *const source_path, const char *const output_path,
+                        const char *const standard_flag)
 {
     const pid_t child = fork();
     if (child < 0) {
@@ -145,7 +146,7 @@ bool bwc_compile_c_file(const char *source_path, const char *output_path,
     return true;
 }
 
-bool bwc_execute_native(const char *path)
+bool bwc_execute_native(const char *const path)
 {
     const pid_t child = fork();
     if (child < 0) {

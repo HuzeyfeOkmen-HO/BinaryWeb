@@ -37,7 +37,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-static char *write_generated_c(const uint8_t *ir, size_t ir_length, bool debug_enabled)
+static char *write_generated_c(const uint8_t *const ir, const size_t ir_length, const bool debug_enabled)
 {
     char *path = bwc_make_temp_path("/tmp/bwc.c", "bwc-generated-");
     if (path == nullptr) {
@@ -66,9 +66,9 @@ static char *write_generated_c(const uint8_t *ir, size_t ir_length, bool debug_e
     return path;
 }
 
-static bool compile_ir_to_output(const uint8_t *ir, size_t ir_length,
-                                 bool debug_enabled, const char *output_path,
-                                 const char *standard)
+static bool compile_ir_to_output(const uint8_t *const ir, const size_t ir_length,
+                                 const bool debug_enabled, const char *const output_path,
+                                 const char *const standard)
 {
 
     char *generated_path = write_generated_c(ir, ir_length, debug_enabled);
@@ -101,8 +101,8 @@ static bool compile_ir_to_output(const uint8_t *ir, size_t ir_length,
     return success;
 }
 
-bool bwc_compile_source_file(const char *input_path, const char *output_path,
-                             bool package_mode, bool debug_enabled)
+bool bwc_compile_source_file(const char *const input_path, const char *const output_path,
+                             const bool package_mode, const bool debug_enabled)
 {
     uint8_t *source = nullptr;
     size_t source_length = 0U;
@@ -147,7 +147,7 @@ bool bwc_compile_source_file(const char *input_path, const char *output_path,
     return success;
 }
 
-bool bwc_run_package_file(const char *package_path)
+bool bwc_run_package_file(const char *const package_path)
 {
     BwcPackage package = { 0 };
     if (!bwc_package_load(package_path, &package)) {
@@ -200,7 +200,7 @@ bool bwc_run_package_file(const char *package_path)
     return success;
 }
 
-int bwc_run_package_argument(const char *argument, bool allow_http)
+int bwc_run_package_argument(const char *const argument, const bool allow_http)
 {
     const bool remote = bwc_is_web_url(argument);
     const char *package_path = argument;

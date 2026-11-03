@@ -1,102 +1,120 @@
-# Copyright (C) 2026 Binary Web Compiler contributors
-# SPDX-License-Identifier: GPL-3.0-or-later
-#
-# This file is part of Binary Web Compiler (BWC) and is licensed under the
-# GNU General Public License, version 3 or (at your option) any later version.
-
-cmake_minimum_required(VERSION 4.4.5)
-
-project(
-    BinaryWebCompiler
-    VERSION 0.2.0
-    DESCRIPTION "Binary Web Compiler — modular C implementation"
-    LANGUAGES C
-)
-
-include(CheckCSourceCompiles)
-include(CheckIPOSupported)
+cmake_minimum_required(VERSION 3.20)
+project(BinaryWeb VERSION 0.3.0 LANGUAGES C CXX)
+set(CMAKE_C_STANDARD 23)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_C_EXTENSIONS OFF)
+set(CMAKE_CXX_STANDARD 26)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
 include(GNUInstallDirs)
-find_package(ZLIB REQUIRED)
-
-set(CMAKE_REQUIRED_FLAGS "-std=c2y")
-check_c_source_compiles("int main(void) { void *pointer = nullptr; return pointer != nullptr; }"
-                        BWC_C2Y_NULLPTR_SUPPORTED)
-set(CMAKE_REQUIRED_FLAGS "-std=c23")
-check_c_source_compiles("int main(void) { void *pointer = nullptr; return pointer != nullptr; }"
-                        BWC_C23_NULLPTR_SUPPORTED)
-unset(CMAKE_REQUIRED_FLAGS)
-
-if(BWC_C2Y_NULLPTR_SUPPORTED)
-    set(BWC_C_STANDARD_FLAG "-std=c2y")
-    message(STATUS "BWC build language mode: C2y (C26 draft) via ${CMAKE_C_COMPILER_ID}")
-elseif(BWC_C23_NULLPTR_SUPPORTED)
-    set(BWC_C_STANDARD_FLAG "-std=c23")
-    message(STATUS "BWC build language mode: C23 via ${CMAKE_C_COMPILER_ID}")
-else()
-    message(FATAL_ERROR "BWC requires a compiler supporting -std=c2y or -std=c23.")
-endif()
-
-add_executable(bwc
-    src/main.c
-    src/cli.c
-    src/buffer.c
-    src/util.c
-    src/parser.c
-    src/ir.c
-    src/package.c
-    src/native.c
-    src/net.c
-    src/compiler.c
-)
-
-target_include_directories(bwc
-    PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/include"
-)
-
-target_compile_definitions(bwc PRIVATE _POSIX_C_SOURCE=200809L)
-target_compile_options(bwc PRIVATE
-    "${BWC_C_STANDARD_FLAG}"
-    -Wall
-    -Wextra
-    -Wpedantic
-    -Wconversion
-    -Wshadow
-    -Wstrict-prototypes
-    -Wmissing-prototypes
-    -Wformat=2
-    -Wundef
-)
-target_link_libraries(bwc PRIVATE ZLIB::ZLIB)
-
-option(BWC_ENABLE_LTO "Enable link-time optimization for Release builds when supported" ON)
-if(BWC_ENABLE_LTO AND CMAKE_BUILD_TYPE MATCHES "^[Rr]elease$")
-    check_ipo_supported(RESULT BWC_IPO_SUPPORTED OUTPUT BWC_IPO_ERROR LANGUAGES C)
-    if(BWC_IPO_SUPPORTED)
-        set_property(TARGET bwc PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
-        message(STATUS "BWC Release LTO: enabled")
-    else()
-        message(STATUS "BWC Release LTO: unavailable (${BWC_IPO_ERROR})")
-    endif()
-endif()
-
-set_target_properties(bwc PROPERTIES
-    OUTPUT_NAME "bwc"
-    C_EXTENSIONS OFF
-)
-
-install(TARGETS bwc RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
-install(DIRECTORY include/bwc DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
-
 include(CTest)
-if(BUILD_TESTING)
-    add_test(
-        NAME bwc_smoke
-        COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/tests/smoke.sh"
-                "$<TARGET_FILE:bwc>"
-                "${CMAKE_CURRENT_SOURCE_DIR}/examples/hello.bw"
-                "${CMAKE_CURRENT_BINARY_DIR}/test-work"
-    )
+find_package(Vulkan QUIET)
+find_package(PkgConfig QUIET)
+pkg_check_modules(SODIUM REQUIRED libsodium)
+
+add_executable(bwcc compiler/bwcc.c)
+add_executable(bwresolve domain/bwresolve.c)
+add_library(bw_uri STATIC browser/bw_uri.c)
+target_include_directories(bw_uri PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/browser)
+add_library(bw-browser-core STATIC browser/core/site_package.c browser/core/site_document.c)
+target_include_directories(bw-browser-core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+add_executable(bw-site-check browser/core/site_check.c)
+target_link_libraries(bw-site-check PRIVATE bw-browser-core)
+add_library(bw-backend STATIC backend/bw_fetch.c)
+target_include_directories(bw-backend PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/browser)
+target_link_libraries(bw-backend PUBLIC bw-browser-core bw-uri bw-security bw-discovery bw-transport bw-fileshare)
+add_executable(bw-backend-cli backend/main.c)
+target_link_libraries(bw-backend-cli PRIVATE bw-backend)
+set_target_properties(bw-backend-cli PROPERTIES OUTPUT_NAME bw-backend)
+
+# BW Protocol libraries
+add_library(bw-security STATIC src/bw_security.c)
+target_include_directories(bw-security PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(bw-security PUBLIC ${SODIUM_LIBRARIES})
+target_include_directories(bw-security PUBLIC ${SODIUM_INCLUDE_DIRS})
+add_library(bw-discovery STATIC src/bw_discovery.c)
+target_include_directories(bw-discovery PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(bw-discovery PUBLIC bw-security)
+add_library(bw-transport STATIC src/bw_transport.c)
+target_include_directories(bw-transport PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(bw-transport PUBLIC bw-security)
+add_library(bw-util STATIC src/util.c)
+target_include_directories(bw-util PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(bw-util PUBLIC z)
+add_library(bw-fileshare STATIC src/bw_fileshare.c)
+target_include_directories(bw-fileshare PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(bw-fileshare PUBLIC bw-security bw-util)
+add_library(bw-uri STATIC src/bw_uri.c)
+target_include_directories(bw-uri PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+
+# BW Server and Client
+add_executable(bw-server src/bw_server.c)
+target_link_libraries(bw-server PRIVATE bw-security bw-discovery bw-transport bw-fileshare)
+add_executable(bw-client src/bw_client.c)
+target_link_libraries(bw-client PRIVATE bw-security bw-discovery bw-transport bw-fileshare bw-uri)
+
+foreach(t bwcc bwresolve bw_uri bw-browser-core bw-site-check bw-backend bw-backend-cli bw-security bw-discovery bw-transport bw-fileshare bw-server bw-client)
+  target_compile_options(${t} PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+endforeach()
+
+if(PkgConfig_FOUND)
+  pkg_check_modules(GTK4 QUIET IMPORTED_TARGET gtk4)
+  pkg_check_modules(GSTREAMER QUIET IMPORTED_TARGET gstreamer-1.0 gstreamer-video-1.0 gstreamer-audio-1.0)
+endif()
+if(GTK4_FOUND)
+  add_executable(bw-browser-gtk ui/gtk4/main.c)
+  target_link_libraries(bw-browser-gtk PRIVATE bw-browser-core bw-backend PkgConfig::GTK4)
+  target_compile_options(bw-browser-gtk PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+find_package(Qt6 QUIET COMPONENTS Widgets Gui)
+if(Qt6_FOUND)
+  add_executable(bw-browser-qt ui/qt6/main.cpp)
+  target_link_libraries(bw-browser-qt PRIVATE bw-browser-core Qt6::Widgets Qt6::Gui)
+endif()
+if(GSTREAMER_FOUND)
+  add_library(bw-media INTERFACE)
+  target_link_libraries(bw-media INTERFACE PkgConfig::GSTREAMER)
+endif()
+if(Vulkan_FOUND)
+  add_library(bw-vulkan-backend INTERFACE)
+  target_link_libraries(bw-vulkan-backend INTERFACE Vulkan::Vulkan)
+  find_package(SDL3 QUIET)
+  find_package(SDL3_ttf QUIET)
+  if(SDL3_FOUND AND SDL3_ttf_FOUND)
+    add_executable(bw-studio ui/bw_gui.c)
+    target_include_directories(bw-studio PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    target_link_libraries(bw-studio PRIVATE bw-browser-core bw-vulkan-backend SDL3::SDL3 SDL3_ttf::SDL3_ttf)
+    target_compile_definitions(bw-studio PRIVATE BW_STUDIO)
+    target_compile_options(bw-studio PRIVATE -Wall -Wextra -Wpedantic)
+
+    add_executable(bw-browser-modern ui/bw_browser_modern.c)
+    target_include_directories(bw-browser-modern PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    target_link_libraries(bw-browser-modern PRIVATE bw-browser-core bw-backend SDL3::SDL3 SDL3_ttf::SDL3_ttf)
+    target_compile_options(bw-browser-modern PRIVATE -Wall -Wextra -Wpedantic)
+  endif()
 endif()
 
-install(FILES LICENSE DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/${PROJECT_NAME}")
+if(BUILD_TESTING)
+  add_executable(test_uri tests/test_uri.c)
+  target_link_libraries(test_uri PRIVATE bw_uri)
+  add_test(NAME uri_parser COMMAND test_uri)
+  add_test(NAME reject_unknown_statement COMMAND ${CMAKE_COMMAND} -E env BWCC=$<TARGET_FILE:bwcc> SRC=${CMAKE_CURRENT_SOURCE_DIR}/tests/invalid.bw OUT=${CMAKE_CURRENT_BINARY_DIR}/invalid.bwsite sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_reject_invalid.sh)
+  add_test(NAME compile_binary_web_site COMMAND ${CMAKE_COMMAND} -E env BWCC=$<TARGET_FILE:bwcc> SRC=${CMAKE_CURRENT_SOURCE_DIR}/examples/binary-web.bw OUT=${CMAKE_CURRENT_BINARY_DIR}/binary-web.bwsite sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_compile.sh)
+  add_executable(test_package tests/test_package.c)
+  target_link_libraries(test_package PRIVATE bw-browser-core)
+  add_test(NAME package_validator_usage COMMAND test_package)
+  add_executable(test_site_load tests/test_site_load.c)
+  target_link_libraries(test_site_load PRIVATE bw-browser-core)
+  add_test(NAME site_document_load COMMAND test_site_load ${CMAKE_CURRENT_BINARY_DIR}/binary-web.bwsite)
+  set_tests_properties(compile_binary_web_site PROPERTIES FIXTURES_SETUP bwsite_pkg)
+  set_tests_properties(site_document_load PROPERTIES FIXTURES_REQUIRED bwsite_pkg)
+endif()
+install(TARGETS bwcc bwresolve bw-site-check bw-backend-cli RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+if(GTK4_FOUND)
+  install(TARGETS bw-browser-gtk RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+  install(FILES ui/gtk4/org.binaryweb.Browser.desktop DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/applications)
+  install(FILES ui/gtk4/x-bwsite.xml DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/mime/packages)
+endif()
+if(Qt6_FOUND)
+  install(TARGETS bw-browser-qt RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+endif()

@@ -21,10 +21,14 @@
 
 #include "bwc/buffer.h"
 
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 
-bool bwc_buffer_reserve(BwcBuffer *buffer, size_t needed)
+static_assert(sizeof(uint8_t) == 1U, "uint8_t must be 1 byte");
+static_assert(sizeof(uint32_t) == 4U, "uint32_t must be 4 bytes");
+
+bool bwc_buffer_reserve(BwcBuffer *const buffer, const size_t needed)
 {
     if (needed <= buffer->capacity) {
         return true;
@@ -39,7 +43,7 @@ bool bwc_buffer_reserve(BwcBuffer *buffer, size_t needed)
         capacity *= 2U;
     }
 
-    uint8_t *data = realloc(buffer->data, capacity);
+    uint8_t *const data = realloc(buffer->data, capacity);
     if (data == nullptr) {
         return false;
     }
@@ -48,7 +52,7 @@ bool bwc_buffer_reserve(BwcBuffer *buffer, size_t needed)
     return true;
 }
 
-bool bwc_buffer_append(BwcBuffer *buffer, const void *data, size_t length)
+bool bwc_buffer_append(BwcBuffer *const buffer, const void *const data, const size_t length)
 {
     if (length > SIZE_MAX - buffer->length) {
         return false;
@@ -64,12 +68,12 @@ bool bwc_buffer_append(BwcBuffer *buffer, const void *data, size_t length)
     return true;
 }
 
-bool bwc_buffer_append_u8(BwcBuffer *buffer, uint8_t value)
+bool bwc_buffer_append_u8(BwcBuffer *const buffer, const uint8_t value)
 {
     return bwc_buffer_append(buffer, &value, sizeof value);
 }
 
-bool bwc_buffer_append_u32le(BwcBuffer *buffer, uint32_t value)
+bool bwc_buffer_append_u32le(BwcBuffer *const buffer, const uint32_t value)
 {
     const uint8_t bytes[4] = {
         (uint8_t)(value & 0xffU),
@@ -80,7 +84,7 @@ bool bwc_buffer_append_u32le(BwcBuffer *buffer, uint32_t value)
     return bwc_buffer_append(buffer, bytes, sizeof bytes);
 }
 
-void bwc_buffer_free(BwcBuffer *buffer)
+void bwc_buffer_free(BwcBuffer *const buffer)
 {
     if (buffer == nullptr) {
         return;

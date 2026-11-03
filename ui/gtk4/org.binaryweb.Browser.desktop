@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Binary Web Browser
+Comment=Open compiled Binary Web (.bwsite) packages
+Exec=bw-browser-gtk %f
+Terminal=false
+Categories=Network;WebBrowser;
+MimeType=application/x-bwsite;
+StartupNotify=true

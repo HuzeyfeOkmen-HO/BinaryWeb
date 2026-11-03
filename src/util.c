@@ -25,14 +25,19 @@
 
 #include <errno.h>
 #include <limits.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <zlib.h>
 
-bool bwc_read_file(const char *path, size_t maximum_size,
-                   uint8_t **data_out, size_t *length_out)
+static_assert(sizeof(uint16_t) == 2U, "uint16_t must be 2 bytes");
+static_assert(sizeof(uint32_t) == 4U, "uint32_t must be 4 bytes");
+static_assert(sizeof(uint64_t) == 8U, "uint64_t must be 8 bytes");
+
+bool bwc_read_file(const char *const path, const size_t maximum_size,
+                   uint8_t **const data_out, size_t *const length_out)
 {
     *data_out = nullptr;
     *length_out = 0U;
@@ -87,9 +92,9 @@ bool bwc_read_file(const char *path, size_t maximum_size,
     return true;
 }
 
-bool bwc_write_all(FILE *stream, const void *data, size_t length)
+bool bwc_write_all(FILE *const stream, const void *const data, const size_t length)
 {
-    const uint8_t *bytes = data;
+    const uint8_t *const bytes = data;
     size_t offset = 0U;
     while (offset < length) {
         const size_t count = fwrite(bytes + offset, 1U, length - offset, stream);
@@ -101,7 +106,7 @@ bool bwc_write_all(FILE *stream, const void *data, size_t length)
     return true;
 }
 
-char *bwc_make_temp_path(const char *near_path, const char *prefix)
+char *bwc_make_temp_path(const char *const near_path, const char *const prefix)
 {
     const char *slash = strrchr(near_path, '/');
     const size_t directory_length = slash == nullptr ? 0U : (size_t)(slash - near_path + 1);
@@ -142,8 +147,8 @@ char *bwc_make_temp_path(const char *near_path, const char *prefix)
     return path;
 }
 
-bool bwc_write_atomic(const char *path, const void *data, size_t length,
-                      unsigned int mode)
+bool bwc_write_atomic(const char *const path, const void *const data, const size_t length,
+                      const unsigned int mode)
 {
     const char *slash = strrchr(path, '/');
     const size_t directory_length = slash == nullptr ? 0U : (size_t)(slash - path + 1);
@@ -201,7 +206,7 @@ bool bwc_write_atomic(const char *path, const void *data, size_t length,
     return success;
 }
 
-char *bwc_default_package_path(const char *source_path)
+char *bwc_default_package_path(const char *const source_path)
 {
     const size_t length = strlen(source_path);
     if (length < 3U) {
@@ -213,7 +218,7 @@ char *bwc_default_package_path(const char *source_path)
     if (length > SIZE_MAX - 4U) {
         return nullptr;
     }
-    char *output = malloc(length + 4U);
+    char *const output = malloc(length + 4U);
     if (output == nullptr) {
         return nullptr;
     }
@@ -222,7 +227,7 @@ char *bwc_default_package_path(const char *source_path)
     return output;
 }
 
-char *bwc_default_native_path(const char *source_path)
+char *bwc_default_native_path(const char *const source_path)
 {
     const size_t length = strlen(source_path);
     if (length < 3U) {
@@ -232,7 +237,7 @@ char *bwc_default_native_path(const char *source_path)
         return nullptr;
     }
     const size_t stem_length = length - 3U;
-    char *output = malloc(stem_length + 1U);
+    char *const output = malloc(stem_length + 1U);
     if (output == nullptr) {
         return nullptr;
     }
@@ -241,7 +246,7 @@ char *bwc_default_native_path(const char *source_path)
     return output;
 }
 
-bool bwc_has_suffix(const char *path, const char *suffix)
+bool bwc_has_suffix(const char *const path, const char *const suffix)
 {
     const size_t path_length = strlen(path);
     const size_t suffix_length = strlen(suffix);
@@ -249,12 +254,12 @@ bool bwc_has_suffix(const char *path, const char *suffix)
            memcmp(path + path_length - suffix_length, suffix, suffix_length) == 0;
 }
 
-uint16_t bwc_get_u16le(const uint8_t *bytes)
+uint16_t bwc_get_u16le(const uint8_t *const bytes)
 {
     return (uint16_t)((uint16_t)bytes[0] | ((uint16_t)bytes[1] << 8U));
 }
 
-uint32_t bwc_get_u32le(const uint8_t *bytes)
+uint32_t bwc_get_u32le(const uint8_t *const bytes)
 {
     return (uint32_t)bytes[0] |
            ((uint32_t)bytes[1] << 8U) |
@@ -262,7 +267,7 @@ uint32_t bwc_get_u32le(const uint8_t *bytes)
            ((uint32_t)bytes[3] << 24U);
 }
 
-uint64_t bwc_get_u64le(const uint8_t *bytes)
+uint64_t bwc_get_u64le(const uint8_t *const bytes)
 {
     uint64_t value = 0U;
     for (size_t index = 0U; index < 8U; ++index) {
@@ -271,13 +276,13 @@ uint64_t bwc_get_u64le(const uint8_t *bytes)
     return value;
 }
 
-void bwc_put_u16le(uint8_t *bytes, uint16_t value)
+void bwc_put_u16le(uint8_t *const bytes, const uint16_t value)
 {
     bytes[0] = (uint8_t)(value & 0xffU);
     bytes[1] = (uint8_t)((value >> 8U) & 0xffU);
 }
 
-void bwc_put_u32le(uint8_t *bytes, uint32_t value)
+void bwc_put_u32le(uint8_t *const bytes, const uint32_t value)
 {
     bytes[0] = (uint8_t)(value & 0xffU);
     bytes[1] = (uint8_t)((value >> 8U) & 0xffU);
@@ -285,14 +290,14 @@ void bwc_put_u32le(uint8_t *bytes, uint32_t value)
     bytes[3] = (uint8_t)((value >> 24U) & 0xffU);
 }
 
-void bwc_put_u64le(uint8_t *bytes, uint64_t value)
+void bwc_put_u64le(uint8_t *const bytes, const uint64_t value)
 {
     for (size_t index = 0U; index < 8U; ++index) {
         bytes[index] = (uint8_t)((value >> (index * 8U)) & 0xffU);
     }
 }
 
-uint32_t bwc_crc32(const uint8_t *bytes, size_t length)
+uint32_t bwc_crc32(const uint8_t *const bytes, const size_t length)
 {
     uLong checksum = crc32(0L, Z_NULL, 0);
     size_t offset = 0U;

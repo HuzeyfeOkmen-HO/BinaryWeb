@@ -1,0 +1,7 @@
+#include "bwc/render/gpu_vulkan.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <stdbool.h>
+#include <string.h>
+#include <vulkan/vulkan.h>
+bool bwc_vulkan_list_gpus(char *out,size_t cap){if(!out||cap<2)return false;out[0]='\0';uint32_t count=0;VkApplicationInfo ai={.sType=VK_STRUCTURE_TYPE_APPLICATION_INFO,.pApplicationName="BWC Browser",.applicationVersion=VK_MAKE_VERSION(0,1,0),.pEngineName="BWC",.engineVersion=VK_MAKE_VERSION(0,1,0),.apiVersion=VK_API_VERSION_1_0};VkInstanceCreateInfo ci={.sType=VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,.pApplicationInfo=&ai};VkInstance instance=VK_NULL_HANDLE;if(vkCreateInstance(&ci,NULL,&instance)!=VK_SUCCESS)return false;if(vkEnumeratePhysicalDevices(instance,&count,NULL)!=VK_SUCCESS||!count){vkDestroyInstance(instance,NULL);snprintf(out,cap,"No Vulkan GPU detected.");return true;}VkPhysicalDevice *devs=calloc(count,sizeof(*devs));if(!devs){vkDestroyInstance(instance,NULL);return false;}vkEnumeratePhysicalDevices(instance,&count,devs);size_t used=0;for(uint32_t i=0;i<count;i++){VkPhysicalDeviceProperties p;vkGetPhysicalDeviceProperties(devs[i],&p);int n=snprintf(out+used,cap-used,"%s%u: %s (%s)\n",i?"":"",i,p.deviceName,p.deviceType==VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU?"discrete":p.deviceType==VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU?"integrated":"other");if(n<0||(size_t)n>=cap-used){used=cap-1;break;}used+=(size_t)n;}free(devs);vkDestroyInstance(instance,NULL);return true;}
