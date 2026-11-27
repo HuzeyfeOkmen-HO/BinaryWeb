@@ -146,14 +146,14 @@ static bool parse_card(BwSite *s, const uint8_t *p, size_t n, size_t *at, char *
                 free(body);
                 return false;
             }
-            char *joined = join_text(body, a);
-            free(a);
-            free(b);
-            if (!joined) {
+            // Emit button as separate block after card
+            if (!add_block(s, BW_BLOCK_BUTTON, a, b)) {
+                free(a);
+                free(b);
                 free(name);
+                free(body);
                 return false;
             }
-            body = joined;
             continue;
         }
         if (op == BW_OP_THEME) {
@@ -166,6 +166,16 @@ static bool parse_card(BwSite *s, const uint8_t *p, size_t n, size_t *at, char *
             }
             free(a);
             free(b);
+            continue;
+        }
+        if (op == BW_OP_ANIM) {
+            if (!read_str(p, n, at, &a)) { free(name); free(body); return false; }
+            free(a);
+            continue;
+        }
+        if (op == BW_OP_RSS) {
+            if (!read_str(p, n, at, &a)) { free(name); free(body); return false; }
+            free(a);
             continue;
         }
         if (op == BW_OP_PAGE || op == BW_OP_SECTION || op == BW_OP_CARD) {
@@ -248,6 +258,18 @@ static bool parse_container(BwSite *s, const uint8_t *p, size_t n, size_t *at, i
                 return false;
             }
             if (!add_block(s, BW_BLOCK_BUTTON, a, b)) return false;
+            continue;
+        }
+        if (op == BW_OP_ANIM) {
+            if (depth < 1) return false;
+            if (!read_str(p, n, at, &a)) return false;
+            if (!add_block(s, BW_BLOCK_ANIM, a, NULL)) return false;
+            continue;
+        }
+        if (op == BW_OP_RSS) {
+            if (depth < 1) return false;
+            if (!read_str(p, n, at, &a)) return false;
+            if (!add_block(s, BW_BLOCK_RSS, a, NULL)) return false;
             continue;
         }
         if (op == BW_OP_TITLE || op == BW_OP_EYEBROW || op == BW_OP_HEADING || op == BW_OP_TEXT ||

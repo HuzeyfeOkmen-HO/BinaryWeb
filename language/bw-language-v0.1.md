@@ -1,4 +1,6 @@
-# BW Language — Site Profile 0.1 (proposal)
+# BWA (Binary Web Assembly) — formerly BW Language (superseded)
+
+> **Renamed:** This language is now **BWA (Binary Web Assembly)**, rewritten in Rust with x86_64/ARM64 assembly in critical paths. See `docs/BWA-LANGUAGE.md`. The 0.1 profile below is kept for historical reference.
 
 This is the first proposed source profile for Binary Web sites. It is intentionally **not HTML/CSS/JavaScript**. Layout, appearance, content, and interaction are described in one typed source language.
 

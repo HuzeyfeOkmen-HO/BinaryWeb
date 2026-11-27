@@ -98,12 +98,16 @@ typedef struct {
     BwTransportState state;
     struct sockaddr_in peer_addr;
     bool has_peer_addr;
+    uint8_t recv_buf[BW_TRANSPORT_MAX_FRAME_SIZE];
+    size_t recv_len;
+    uint32_t recv_stream;
 } BwTransportConnection;
 
 typedef struct {
     BwTransportConnection connections[BW_TRANSPORT_MAX_CONNECTIONS];
     size_t connection_count;
     int listen_socket;
+    int listen_socket6;
     uint16_t port;
     bool is_running;
     void *user_data;

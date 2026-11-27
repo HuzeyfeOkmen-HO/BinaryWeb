@@ -32,7 +32,9 @@ typedef enum {
     BW_BLOCK_HEADING,
     BW_BLOCK_TEXT,
     BW_BLOCK_BUTTON,
-    BW_BLOCK_CARD
+    BW_BLOCK_CARD,
+    BW_BLOCK_ANIM,
+    BW_BLOCK_RSS
 } BwBlockKind;
 
 typedef struct {

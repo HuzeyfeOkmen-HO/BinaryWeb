@@ -14,6 +14,8 @@ enum {
     BW_OP_BUTTON = 8,
     BW_OP_CARD = 9,
     BW_OP_SITE_TITLE = 10,
+    BW_OP_ANIM = 11,
+    BW_OP_RSS = 12,
     BW_OP_END = 255
 };
 

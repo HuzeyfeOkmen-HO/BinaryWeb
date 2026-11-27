@@ -1,0 +1,23 @@
+[package]
+name = "binaryweb-rust"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "binaryweb_rust"
+crate-type = ["rlib", "staticlib", "cdylib"]
+
+[dependencies]
+sdl3 = { version = "0.22.1", features = ["ttf", "unsafe_textures"] }
+
+[[bin]]
+name = "bw-client"
+path = "src/main.rs"
+
+[[bin]]
+name = "bwa"
+path = "src/bwa.rs"
+
+[[bin]]
+name = "bwurl"
+path = "src/bin/bwurl.rs"

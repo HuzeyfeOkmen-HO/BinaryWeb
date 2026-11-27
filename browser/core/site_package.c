@@ -15,7 +15,7 @@ static uint32_t crc32_simple(const uint8_t *p, size_t n) {
     for (size_t i = 0; i < n; i++) {
         c ^= p[i];
         for (int j = 0; j < 8; j++)
-            c = (c >> 1) ^ (0xedb88320u & (uint32_t)-(int32_t)(c & 1u));
+            c = (c >> 1) ^ (0x82f63b78u & (uint32_t)-(int32_t)(c & 1u));
     }
     return ~c;
 }

@@ -255,9 +255,12 @@ int main(int argc, char **argv)
                             char request_path[256];
                             (void)snprintf(request_path, sizeof(request_path), "%.*s", (int)request_length, request_buffer);
 
-                            /* Build file path */
+                            /* Build file path (ensure a '/' separator) */
                             char file_path[512];
-                            (void)snprintf(file_path, sizeof(file_path), "%s%s", directory, request_path);
+                            if (request_path[0] == '/')
+                                (void)snprintf(file_path, sizeof(file_path), "%s%s", directory, request_path);
+                            else
+                                (void)snprintf(file_path, sizeof(file_path), "%s/%s", directory, request_path);
 
                             /* Try to open and send the file */
                             FILE *f = fopen(file_path, "rb");

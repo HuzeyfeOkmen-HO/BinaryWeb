@@ -195,6 +195,9 @@ static bool cmd_get(const char *const uri, BwDiscoveryContext *const discovery, 
 
     (void)printf("Connected successfully\n");
 
+    /* Give the server a cycle to reach ESTABLISHED before sending data */
+    usleep(50000);
+
     /* Create stream */
     uint32_t stream_id = bw_transport_stream_create(client->active_connection);
     if (stream_id == 0) {
@@ -214,12 +217,25 @@ static bool cmd_get(const char *const uri, BwDiscoveryContext *const discovery, 
         return false;
     }
 
-    /* Receive response */
+    /* Receive response (retry; skip our own echoed request on raw socket) */
     uint8_t response_buffer[65536];
     size_t response_length = 0;
-
-    if (!bw_transport_client_receive(client, response_buffer, sizeof(response_buffer), &response_length, &stream_id)) {
-        (void)fprintf(stderr, "Error: failed to receive response\n");
+    bool got = false;
+    for (int attempt = 0; attempt < 100 && !got; attempt++) {
+        uint32_t recv_stream = 0;
+        if (bw_transport_client_receive(client, response_buffer, sizeof(response_buffer), &response_length, &recv_stream)) {
+            /* skip the raw-socket echo of our own request */
+            if (response_length == strlen(request_data) &&
+                memcmp(response_buffer, request_data, response_length) == 0) {
+                usleep(20000);
+                continue;
+            }
+            if (response_length > 0) { got = true; stream_id = recv_stream; }
+        }
+        usleep(20000);
+    }
+    if (!got) {
+        (void)fprintf(stderr, "Error: no response from server\n");
         bw_transport_client_disconnect(client);
         bw_transport_client_destroy(client);
         return false;
