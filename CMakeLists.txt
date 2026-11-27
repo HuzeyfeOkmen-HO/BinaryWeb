@@ -62,24 +62,7 @@ target_link_libraries(bw-server PRIVATE bw-security bw-discovery bw-transport bw
 add_executable(bw-client src/bw_client.c)
 target_link_libraries(bw-client PRIVATE bw-security bw-discovery bw-transport bw-fileshare bw-uri)
 
-if(MPV_FOUND AND LIBPLACEBO_FOUND AND WAYLAND_FOUND AND PIPEWIRE_FOUND AND Vulkan_FOUND)
-  add_executable(binarytube src/binarytube/binarytube.c src/binarytube/main.c)
-  target_link_libraries(binarytube PRIVATE bw-util
-    PkgConfig::MPV
-    PkgConfig::LIBPLACEBO
-    PkgConfig::WAYLAND
-    PkgConfig::PIPEWIRE
-    Vulkan::Vulkan
-  )
-  target_compile_options(binarytube PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
-  target_include_directories(binarytube PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
-  set_target_properties(binarytube PROPERTIES OUTPUT_NAME binarytube)
-endif()
-
 set(ALL_TARGETS bwcc bwresolve bw_uri bw-browser-core bw-site-check bw-backend bw-backend-cli bw-security bw-discovery bw-transport bw-fileshare bw-server bw-client)
-if(MPV_FOUND AND LIBPLACEBO_FOUND AND WAYLAND_FOUND AND PIPEWIRE_FOUND AND Vulkan_FOUND)
-  list(APPEND ALL_TARGETS binarytube)
-endif()
 foreach(t ${ALL_TARGETS})
   target_compile_options(${t} PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
 endforeach()
@@ -128,6 +111,5 @@ if(SDL3_FOUND)
   install(TARGETS bw-browser RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 endif()
 if(MPV_FOUND AND LIBPLACEBO_FOUND AND WAYLAND_FOUND AND PIPEWIRE_FOUND AND Vulkan_FOUND)
-  install(TARGETS binarytube RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 endif()
 

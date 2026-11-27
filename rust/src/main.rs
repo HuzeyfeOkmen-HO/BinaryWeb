@@ -205,6 +205,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             None => {
                 draw_text(&mut canvas, &fonts.big, "BinaryWeb Browser", 60, ctop + 60, fg);
                 draw_text(&mut canvas, &fonts.regular, "A native, binary web browser.", 60, ctop + 115, fg);
+                draw_text(&mut canvas, &fonts.italic, "Binary Web is not stable in Virtual Machines, be careful!", 60, ctop + 145, Color::RGBA(255, 180, 0, 255));
                 if !status.is_empty() {
                     draw_text(&mut canvas, &fonts.regular, &status, 60, ctop + 150, accent);
                 }
