@@ -1,0 +1,1 @@
+savedcmd_bwkm.ko := ld -r -m elf_x86_64 -z noexecstack --no-warn-rwx-segments --build-id=sha1 --force-group-allocation  -T /usr/src/kernels/7.3.6-300.fc45.x86_64/scripts/module.lds -o bwkm.ko bwkm.o bwkm.mod.o .module-common.o

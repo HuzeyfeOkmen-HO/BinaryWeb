@@ -5,3 +5,4 @@ build-*/
 *.so
 *.core
 rust/target/
+.kilo

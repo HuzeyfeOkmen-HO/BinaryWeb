@@ -57,6 +57,7 @@ typedef struct {
     uint8_t length[3];
     uint32_t stream_id;
     uint64_t sequence;
+    uint16_t dst_port;
     uint8_t payload[BW_TRANSPORT_MAX_FRAME_SIZE];
     size_t payload_length;
 } BwTransportFrame;

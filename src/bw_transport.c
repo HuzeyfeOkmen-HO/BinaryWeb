@@ -24,6 +24,7 @@
 #include "bwc/bw_transport.h"
 #include "bwc/bw_security.h"
 #include "bwc/bw_protocol.h"
+#include "bwc/bw_tun.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -49,7 +50,7 @@ static inline uint64_t htonll(uint64_t value) {
 }
 #endif
 
-#define BW_TRANSPORT_HEADER_SIZE 1U + 3U + 4U + 8U  /* type + length + stream_id + sequence */
+#define BW_TRANSPORT_HEADER_SIZE 1U + 3U + 4U + 8U + 2U  /* type + length + stream_id + sequence + dst_port */
 #define BW_TRANSPORT_RETRANS_TIMEOUT_US 500000  /* 500ms */
 #define BW_TRANSPORT_MAX_RETRANS 3
 
@@ -118,6 +119,10 @@ bool bw_transport_frame_serialize(const BwTransportFrame *const frame, uint8_t *
     (void)memcpy(buffer + offset, &sequence_le, sizeof(sequence_le));
     offset += sizeof(sequence_le);
 
+    const uint16_t dst_port_be = htons(frame->dst_port);
+    (void)memcpy(buffer + offset, &dst_port_be, sizeof(dst_port_be));
+    offset += sizeof(dst_port_be);
+
     if (frame->payload_length > 0U) {
         (void)memcpy(buffer + offset, frame->payload, frame->payload_length);
         offset += frame->payload_length;
@@ -168,6 +173,11 @@ bool bw_transport_frame_deserialize(const uint8_t *const buffer, const size_t bu
     (void)memcpy(&sequence_le, buffer + offset, sizeof(sequence_le));
     frame->sequence = ntohll(sequence_le);
     offset += sizeof(sequence_le);
+
+    uint16_t dst_port_be;
+    (void)memcpy(&dst_port_be, buffer + offset, sizeof(dst_port_be));
+    frame->dst_port = ntohs(dst_port_be);
+    offset += sizeof(dst_port_be);
 
     frame->payload_length = payload_length;
     if (payload_length > 0U) {
@@ -228,46 +238,16 @@ bool bw_transport_server_start(BwTransportServer *const server)
         return true;
     }
 
-    /* Create BW Protocol raw sockets (custom IP protocol, dual-stack v4+v6) */
-    const int sock = socket(AF_INET, SOCK_RAW | SOCK_CLOEXEC, IPPROTO_BW);
-    if (sock < 0) {
-        (void)fprintf(stderr, "bwc: failed to create BW raw socket (need CAP_NET_RAW/root): %s\n", strerror(errno));
+    /* Open BWT TUN interface (independent L4, no raw sockets) */
+    int tun = bw_tun_open("bwt0");
+    if (tun < 0) {
+        (void)fprintf(stderr, "bwc: failed to open BWT TUN (need root): %s\n", strerror(errno));
         return false;
     }
-    int sock6 = socket(AF_INET6, SOCK_RAW | SOCK_CLOEXEC, IPPROTO_BW);
-    if (sock6 < 0) {
-        (void)fprintf(stderr, "bwc: warning: IPv6 raw socket failed (v4-only): %s\n", strerror(errno));
-        sock6 = -1;
-    }
-
-    /* Bind IPv4 */
-    struct sockaddr_in addr;
-    (void)memset(&addr, 0, sizeof(addr));
-    addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = htonl(INADDR_ANY);
-    if (bind(sock, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
-        (void)fprintf(stderr, "bwc: failed to bind BW raw socket: %s\n", strerror(errno));
-        close(sock);
-        if (sock6 >= 0) close(sock6);
-        return false;
-    }
-    /* Bind IPv6 */
-    if (sock6 >= 0) {
-        struct sockaddr_in6 addr6;
-        (void)memset(&addr6, 0, sizeof(addr6));
-        addr6.sin6_family = AF_INET6;
-        addr6.sin6_addr = in6addr_any;
-        if (bind(sock6, (struct sockaddr *)&addr6, sizeof(addr6)) < 0) {
-            (void)fprintf(stderr, "bwc: warning: IPv6 bind failed: %s\n", strerror(errno));
-            close(sock6);
-            sock6 = -1;
-        }
-    }
-
-    server->listen_socket = sock;
-    server->listen_socket6 = sock6;
+    server->listen_socket = tun;
+    server->listen_socket6 = -1;
     server->is_running = true;
-    (void)fprintf(stderr, "bwc: BW raw sockets bound (v4=%d, v6=%d)\n", sock, sock6);
+    (void)fprintf(stderr, "bwc: BWT TUN ready (bwt0, fd=%d)\n", tun);
 
     return true;
 }
@@ -372,42 +352,25 @@ bool bw_transport_server_process(BwTransportServer *const server, const int time
         /* For now, drain v6 into the same handler by temporarily using it */
     }
 
-    /* Receive frame */
+    /* Receive frame via TUN */
     uint8_t buffer[BW_TRANSPORT_MAX_FRAME_SIZE + BW_TRANSPORT_HEADER_SIZE];
+    size_t frame_len = bw_tun_recv(server->listen_socket, buffer, sizeof(buffer));
+    if (frame_len == 0) { return true; }
     struct sockaddr_in from_addr;
-    socklen_t from_len = sizeof(from_addr);
-
-    int recv_sock = server->listen_socket;
-    if (server->listen_socket6 >= 0 && FD_ISSET(server->listen_socket6, &read_fds))
-        recv_sock = server->listen_socket6;
-
-    const ssize_t received = recvfrom(recv_sock, buffer, sizeof(buffer), 0,
-                                      (struct sockaddr *)&from_addr, &from_len);
-    if (received < 0) {
-        (void)fprintf(stderr, "bwc: recvfrom error: %s\n", strerror(errno));
-        return false;
-    }
-
-    /* Raw IP socket returns the IP header; skip it (v4=20+, v6=40). */
-    size_t frame_len = (size_t)received;
+    memset(&from_addr, 0, sizeof from_addr);
+    from_addr.sin_family = AF_INET;
     const uint8_t *frame_ptr = buffer;
-    if (recv_sock == server->listen_socket6 && received > 40) {
-        size_t ip6_hlen = 40;
-        frame_ptr = buffer + ip6_hlen;
-        frame_len = (size_t)received - ip6_hlen;
-    } else if (received > 20 && (buffer[0] >> 4) == 4) {
-        size_t ip_hlen = (size_t)(buffer[0] & 0x0f) * 4;
-        if (ip_hlen <= (size_t)received) {
-            frame_ptr = buffer + ip_hlen;
-            frame_len = (size_t)received - ip_hlen;
-        }
-    }
 
     /* Deserialize frame */
     BwTransportFrame frame;
     if (!bw_transport_frame_deserialize(frame_ptr, frame_len, &frame)) {
         (void)fprintf(stderr, "bwc: failed to deserialize frame\n");
         return false;
+    }
+
+    /* Logical port filter: only process frames addressed to our port (0=any). */
+    if (frame.dst_port != 0 && frame.dst_port != server->port) {
+        return true;
     }
 
     /* Process frame based on type */
@@ -449,14 +412,8 @@ bool bw_transport_server_process(BwTransportServer *const server, const int time
                 break;
             }
 
-            struct sockaddr_in to_addr;
-            (void)memset(&to_addr, 0, sizeof(to_addr));
-            to_addr.sin_family = AF_INET;
-            to_addr.sin_addr.s_addr = from_addr.sin_addr.s_addr;
-            to_addr.sin_port = from_addr.sin_port;
-
-            (void)sendto(server->listen_socket, syn_ack_buffer, syn_ack_length, 0,
-                        (struct sockaddr *)&to_addr, sizeof(to_addr));
+            uint32_t dst = from_addr.sin_addr.s_addr;
+            (void)bw_tun_send(server->listen_socket, syn_ack_buffer, syn_ack_length, dst, inet_addr("10.9.0.1"));
 
             new_conn->state = BW_TRANSPORT_STATE_ESTABLISHED;
             new_conn->is_established = true;
@@ -473,6 +430,16 @@ bool bw_transport_server_process(BwTransportServer *const server, const int time
                         (void)memcpy(c->recv_buf, frame.payload, frame.payload_length);
                         c->recv_len = frame.payload_length;
                         c->recv_stream = frame.stream_id;
+                    }
+                    /* send ACK back to sender (reliability) */
+                    BwTransportFrame ack;
+                    if (bw_transport_frame_init(&ack, BW_TRANSPORT_FRAME_ACK, frame.stream_id, nullptr, 0)) {
+                        ack.sequence = frame.sequence;
+                        ack.dst_port = c->has_peer_addr ? ntohs(c->peer_addr.sin_port) : 0;
+                        uint8_t abuf[BW_TRANSPORT_HEADER_SIZE]; size_t alen = 0;
+                        if (bw_transport_frame_serialize(&ack, abuf, sizeof abuf, &alen)) {
+                            (void)bw_tun_send(server->listen_socket, abuf, alen, c->peer_addr.sin_addr.s_addr, 0);
+                        }
                     }
                     break;
                 }
@@ -558,14 +525,14 @@ bool bw_transport_client_connect(BwTransportClient *const client, const char *co
         return false;
     }
 
-    /* Create BW Protocol raw socket (custom IP protocol, not UDP/TCP) */
-    const int sock = socket(AF_INET, SOCK_RAW | SOCK_CLOEXEC, IPPROTO_BW);
+    /* Open BWT TUN interface (independent L4) */
+    int sock = bw_tun_open("bwt1");
     if (sock < 0) {
-        (void)fprintf(stderr, "bwc: failed to create BW raw socket (need CAP_NET_RAW/root): %s\n", strerror(errno));
+        (void)fprintf(stderr, "bwc: failed to open BWT TUN (need root): %s\n", strerror(errno));
         return false;
     }
 
-    /* Resolve address */
+    /* Resolve address (IP only; TUN routes by IP) */
     struct addrinfo hints, *result;
     (void)memset(&hints, 0, sizeof(hints));
     hints.ai_family = AF_INET;
@@ -573,7 +540,7 @@ bool bw_transport_client_connect(BwTransportClient *const client, const char *co
 
     if (getaddrinfo(address, nullptr, &hints, &result) != 0) {
         (void)fprintf(stderr, "bwc: failed to resolve address: %s\n", address);
-        close(sock);
+        bw_tun_close(sock);
         return false;
     }
 
@@ -645,6 +612,7 @@ bool bw_transport_client_connect(BwTransportClient *const client, const char *co
             return false;
         }
     }
+    syn_frame.dst_port = port;  /* logical port for same-host multiplexing */
 
     uint8_t syn_buffer[BW_TRANSPORT_HEADER_SIZE + sizeof(BwSecurityEncapsulatedSecret)];
     size_t syn_length = 0;
@@ -653,11 +621,12 @@ bool bw_transport_client_connect(BwTransportClient *const client, const char *co
         return false;
     }
 
-    const ssize_t sent = sendto(sock, syn_buffer, syn_length, 0,
-                                (struct sockaddr *)&addr, sizeof(addr));
-    if (sent < 0 || (size_t)sent != syn_length) {
-        (void)fprintf(stderr, "bwc: SYN send error: %s\n", strerror(errno));
-        close(sock);
+    /* src IP: client is 10.9.0.2 (bwt1), server 10.9.0.1 (bwt0) */
+    uint32_t src_ip = inet_addr("10.9.0.2");
+    bool sent_ok = bw_tun_send(sock, syn_buffer, syn_length, addr.sin_addr.s_addr, src_ip);
+    if (!sent_ok) {
+        (void)fprintf(stderr, "bwc: SYN send error\n");
+        bw_tun_close(sock);
         return false;
     }
 
@@ -753,10 +722,8 @@ static bool bw_transport_process_retransmissions(BwTransportConnection *const co
             addr.sin_addr.s_addr = htonl(INADDR_ANY);
             addr.sin_port = htons(0);
 
-            const ssize_t sent = sendto(conn->socket, buffer, frame_length, 0,
-                                        (struct sockaddr *)&addr, sizeof(addr));
-            if (sent < 0 || (size_t)sent != frame_length) {
-                (void)fprintf(stderr, "bwc: retransmit error: %s\n", strerror(errno));
+            if (!bw_tun_send(conn->socket, buffer, frame_length, conn->peer_addr.sin_addr.s_addr, 0)) {
+                (void)fprintf(stderr, "bwc: retransmit error\n");
                 return false;
             }
 
@@ -791,6 +758,17 @@ bool bw_transport_connection_send(BwTransportConnection *const conn, const uint8
     }
 
     if (stream == nullptr) {
+        /* auto-create the stream (server side may not have it yet) */
+        for (size_t i = 0; i < BW_TRANSPORT_MAX_STREAMS; i++) {
+            if (!conn->streams[i].is_active) {
+                conn->streams[i].stream_id = stream_id;
+                conn->streams[i].is_active = true;
+                stream = &conn->streams[i];
+                break;
+            }
+        }
+    }
+    if (stream == nullptr) {
         (void)fprintf(stderr, "bwc: stream not found\n");
         return false;
     }
@@ -802,6 +780,7 @@ bool bw_transport_connection_send(BwTransportConnection *const conn, const uint8
     }
 
     frame.sequence = stream->sent_sequence++;
+    frame.dst_port = conn->has_peer_addr ? ntohs(conn->peer_addr.sin_port) : 0;
 
     /* Encrypt payload if session key is available */
     uint8_t encrypted_payload[BW_TRANSPORT_MAX_FRAME_SIZE];
@@ -841,10 +820,11 @@ bool bw_transport_connection_send(BwTransportConnection *const conn, const uint8
         addr.sin_port = htons(0);
     }
 
-    const ssize_t sent = sendto(conn->socket, buffer, frame_length, 0,
-                                (struct sockaddr *)&addr, sizeof(addr));
-    if (sent < 0 || (size_t)sent != frame_length) {
-        (void)fprintf(stderr, "bwc: sendto error: %s\n", strerror(errno));
+    uint32_t dst_ip = conn->has_peer_addr ? conn->peer_addr.sin_addr.s_addr : 0;
+    uint32_t src_ip = 0;
+    bool sent_ok = bw_tun_send(conn->socket, buffer, frame_length, dst_ip, inet_addr("10.9.0.2"));
+    if (!sent_ok) {
+        (void)fprintf(stderr, "bwc: tun send error\n");
         return false;
     }
 
@@ -893,29 +873,18 @@ bool bw_transport_connection_receive(BwTransportConnection *const conn, uint8_t 
         return false;
     }
 
-    /* Receive frame */
+    /* Receive frame via TUN (decapsulated) */
     uint8_t frame_buffer[BW_TRANSPORT_MAX_FRAME_SIZE + BW_TRANSPORT_HEADER_SIZE + BW_SECURITY_TAG_SIZE];
-    struct sockaddr_in from_addr;
-    socklen_t from_len = sizeof(from_addr);
-
-    const ssize_t received = recvfrom(conn->socket, frame_buffer, sizeof(frame_buffer), 0,
-                                      (struct sockaddr *)&from_addr, &from_len);
-    if (received < 0) {
-        if (errno == EAGAIN || errno == EWOULDBLOCK) {
-            *out_length = 0;
-            return true;
-        }
-        (void)fprintf(stderr, "bwc: recvfrom error: %s\n", strerror(errno));
-        return false;
-    }
-
+    size_t received = bw_tun_recv(conn->socket, frame_buffer, sizeof(frame_buffer));
     if (received == 0) {
         *out_length = 0;
         return true;
     }
-
-    /* Raw IP socket returns the IP header; skip it. */
-    size_t frame_len = (size_t)received;
+    struct sockaddr_in from_addr;
+    memset(&from_addr, 0, sizeof from_addr);
+    from_addr.sin_family = AF_INET;
+    from_addr.sin_addr.s_addr = conn->has_peer_addr ? conn->peer_addr.sin_addr.s_addr : 0;
+    size_t frame_len = received;
     const uint8_t *frame_ptr = frame_buffer;
     if (received > 20 && (frame_buffer[0] >> 4) == 4) {
         size_t ip_hlen = (size_t)(frame_buffer[0] & 0x0f) * 4;
@@ -935,7 +904,6 @@ bool bw_transport_connection_receive(BwTransportConnection *const conn, uint8_t 
     /* Process frame based on type */
     switch (frame.type) {
         case BW_TRANSPORT_FRAME_DATA: {
-            /* Decrypt payload if session key is available */
             uint8_t decrypted_payload[BW_TRANSPORT_MAX_FRAME_SIZE];
             const uint8_t *payload_data = frame.payload;
             size_t payload_len = frame.payload_length;
@@ -977,8 +945,7 @@ bool bw_transport_connection_receive(BwTransportConnection *const conn, uint8_t 
                     addr.sin_family = AF_INET;
                     addr.sin_addr.s_addr = htonl(INADDR_ANY);
                     addr.sin_port = htons(0);
-                    (void)sendto(conn->socket, ack_buffer, ack_length, 0,
-                                (struct sockaddr *)&addr, sizeof(addr));
+                    (void)bw_tun_send(conn->socket, ack_buffer, ack_length, conn->peer_addr.sin_addr.s_addr, 0);
                 }
             }
 
@@ -1045,8 +1012,7 @@ void bw_transport_connection_close(BwTransportConnection *const conn)
                 addr.sin_family = AF_INET;
                 addr.sin_addr.s_addr = htonl(INADDR_ANY);
                 addr.sin_port = htons(0);
-                (void)sendto(conn->socket, fin_buffer, fin_length, 0,
-                            (struct sockaddr *)&addr, sizeof(addr));
+                (void)bw_tun_send(conn->socket, fin_buffer, fin_length, conn->peer_addr.sin_addr.s_addr, 0);
             }
         }
     }

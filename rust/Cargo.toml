@@ -8,6 +8,9 @@ name = "binaryweb_rust"
 crate-type = ["rlib", "staticlib", "cdylib"]
 
 [dependencies]
+ash = "0.38.0"
+ffmpeg-next = "9.1.0"
+libc = "0.2.191"
 sdl3 = { version = "0.22.1", features = ["ttf", "unsafe_textures"] }
 
 [[bin]]

@@ -28,7 +28,6 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
-#include <sodium.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -37,20 +36,8 @@
 #include <time.h>
 #include <unistd.h>
 
-static bool sodium_initialized = false;
-
-static bool ensure_sodium_initialized(void)
-{
-    if (sodium_initialized) {
-        return true;
-    }
-    if (sodium_init() < 0) {
-        (void)fprintf(stderr, "bwc: libsodium initialization failed\n");
-        return false;
-    }
-    sodium_initialized = true;
-    return true;
-}
+/* SHA-256 provided by Rust libbwsc (opt-disabled). */
+extern void bwsc_sha256(uint8_t *out, const uint8_t *data, size_t len);
 
 BwFileShareContext *bw_fileshare_create(const char *const base_directory)
 {
@@ -98,8 +85,8 @@ bool bw_fileshare_compute_hash(const char *const path, uint8_t *const hash_out)
         return false;
     }
 
-    /* Compute SHA-256 hash */
-    crypto_hash_sha256(hash_out, data, length);
+    /* Compute SHA-256 hash (Rust libbwsc) */
+    bwsc_sha256(hash_out, data, length);
     free(data);
 
     return true;

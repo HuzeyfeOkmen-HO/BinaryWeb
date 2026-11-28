@@ -17,6 +17,7 @@ const OP_CARD: u8 = 9;
 const OP_SITE_TITLE: u8 = 10;
 const OP_ANIM: u8 = 11;
 const OP_RSS: u8 = 12;
+const OP_VIDEO: u8 = 13;
 const OP_END: u8 = 255;
 
 #[derive(Debug, PartialEq, Clone)]
@@ -130,9 +131,9 @@ fn parse_block(p: &mut Parser, e: &mut Emitter) -> Result<(), String> {
             e.u8(OP_END);
             p.expect(Tok::RParen, "')'")?;
             p.expect(Tok::Semi, "';'")?;
-        } else if p.word_is("title") || p.word_is("eyebrow") || p.word_is("heading") || p.word_is("text") || p.word_is("anim") || p.word_is("rss") {
+        } else if p.word_is("title") || p.word_is("eyebrow") || p.word_is("heading") || p.word_is("text") || p.word_is("anim") || p.word_is("rss") || p.word_is("video") {
             let w = match p.cur() { Tok::Word(s) => s.clone(), _ => unreachable!() };
-            let op = match w.as_str() { "title" => OP_TITLE, "eyebrow" => OP_EYEBROW, "heading" => OP_HEADING, "anim" => OP_ANIM, "rss" => OP_RSS, _ => OP_TEXT };
+            let op = match w.as_str() { "title" => OP_TITLE, "eyebrow" => OP_EYEBROW, "heading" => OP_HEADING, "anim" => OP_ANIM, "rss" => OP_RSS, "video" => OP_VIDEO, _ => OP_TEXT };
             p.next();
             p.expect(Tok::LParen, "'('")?;
             let tk = p.cur().clone(); let s = match tk { Tok::Str(s) => { p.next(); s } _ => return Err("string arg".into()) };

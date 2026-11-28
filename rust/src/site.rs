@@ -41,6 +41,7 @@ const OP_CARD: u8 = 9;
 const OP_SITE_TITLE: u8 = 10;
 const OP_ANIM: u8 = 11;
 const OP_RSS: u8 = 12;
+const OP_VIDEO: u8 = 13;
 const OP_END: u8 = 255;
 
 struct Reader<'a> { d: &'a [u8], p: usize }
@@ -97,7 +98,7 @@ pub fn load(path: &str) -> Option<Site> {
             }
             OP_SECTION => { let _ = r.str()?; }
             OP_CARD => { let name = r.str()?; if let Some(pi) = cur_page { site.pages[pi].blocks.push(Block { kind: OP_CARD, text: name, extra: String::new() }); } }
-            OP_TITLE | OP_EYEBROW | OP_HEADING | OP_TEXT | OP_ANIM | OP_RSS => {
+            OP_TITLE | OP_EYEBROW | OP_HEADING | OP_TEXT | OP_ANIM | OP_RSS | OP_VIDEO => {
                 let s = r.str()?;
                 if op == OP_TITLE { if let Some(pi) = cur_page { site.pages[pi].title = s.clone(); } }
                 if let Some(pi) = cur_page { site.pages[pi].blocks.push(Block { kind: op, text: s, extra: String::new() }); }
