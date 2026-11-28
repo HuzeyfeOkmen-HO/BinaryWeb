@@ -78,10 +78,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     if tabs.is_empty() { tabs.push(Tab { site: None, video: None, title: "New Tab".into() }); active = 0; }
 
-    let bg = Color::RGB(18, 18, 24);
-    let surface = Color::RGB(38, 40, 52);
-    let fg = Color::RGB(235, 238, 245);
-    let accent = Color::RGB(0, 150, 255);
+    let bg = Color::RGB(20, 22, 34);
+    let surface = Color::RGB(36, 39, 58);
+    let fg = Color::RGB(240, 243, 250);
+    let accent = Color::RGB(99, 102, 241);
     let mut slide = 0.0f64;
     let mut last_t = std::time::Instant::now();
     let mut hits: Vec<Hit> = Vec::new();
@@ -114,7 +114,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             if let Some(path) = builtin {
                                 eprintln!("builtin loading: {}", path);
                                 match site::load(path) {
-                                    Some(s) => { eprintln!("loaded site title={} pages={}", s.title, s.pages.len()); tabs[active].site = Some(s); slide = 0.0; status = format!("Opened built-in {}", u.host); }
+                                    Some(s) => { eprintln!("loaded site title={} pages={}", s.title, s.pages.len()); tabs.push(Tab{site:Some(s),video:None,title:"Site".into()}); active=tabs.len()-1; slide = 0.0; status = format!("Opened built-in {}", u.host); }
                                     None => status = "Built-in site failed to load".into(),
                                 }
                             } else {
@@ -140,7 +140,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                                             let actual = binaryweb_rust::security::crc32(&data[16..16+n]);
                                                             if actual == expected {
                                                                 match site::load(&path) {
-                                                                    Some(s) => { tabs[active].site = Some(s); slide = 0.0;
+                                                                    Some(s) => { tabs.push(Tab{site:Some(s),video:None,title:"Site".into()}); active=tabs.len()-1; slide = 0.0;
                                                                         status = format!("Connected & verified (crc {:08x}) - loaded {}", actual, url); }
                                                                     None => status = "Site parse failed".into(),
                                                                 }
@@ -213,7 +213,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             tabs.push(Tab { site: None, video: Some(path.clone()), title });
                             active = tabs.len() - 1;
                             now_playing = Some(path);
-                        } else if h.route == "N" || h.route == "O" {
+                        } else if h.route == "N" {
+                            tabs.push(Tab{site:None,video:None,title:"New Tab".into()}); active=tabs.len()-1; slide = 0.0;
+                        } else if h.route.starts_with('T') {
+                            active = h.route[1..].parse().unwrap_or(0);
+                        } else if h.route == "O" {
                                 if let Ok(o) = Command::new("zenity").args(["--file-selection", "--file-filter=*.bwsite"]).output() {
                                     let p = String::from_utf8_lossy(&o.stdout).trim().to_string();
                                     if !p.is_empty() { tabs.push(Tab{site:site::load(&p),video:None,title:"Site".into()}); active=tabs.len()-1; slide = 0.0; }
@@ -244,14 +248,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
 
         hits.clear();
-        // tab bar
+        // tab bar — render all tabs (shrink as they grow) + new-tab button
         canvas.set_draw_color(surface); canvas.fill_rect(Rect::new(0, 0, 9999, tabbar as u32)).ok();
-        let title = tabs[active].site.as_ref().map(|s| s.title.clone()).or_else(|| tabs[active].video.as_ref().map(|v| v.rsplit('/').next().unwrap_or("Video").to_string())).unwrap_or_else(|| "New Tab".into());
-        draw_rounded(&mut canvas, &tc, 10, 6, 240, 30, 8, bg);
-        draw_text(&mut canvas, &fonts.regular, &title, 22, 11, fg);
-        draw_rounded(&mut canvas, &tc, 258, 6, 30, 30, 8, accent);
-        draw_text(&mut canvas, &fonts.bold, "+", 267, 10, Color::WHITE);
-        hits.push(Hit { x: 258, y: 6, w: 30, h: 30, route: "N".into(), is_button: false });
+        let ntabs = tabs.len();
+        let tabw = if ntabs > 0 { ((win_w - 60) / (ntabs as i32 + 1)).max(70) } else { 200 };
+        for t in 0..ntabs {
+            let tx = 10 + t as i32 * tabw;
+            let active_tab = t == active;
+            let tc_col = if active_tab { bg } else { surface };
+            let title = tabs[t].site.as_ref().map(|s| s.title.clone())
+                .or_else(|| tabs[t].video.as_ref().map(|v| v.rsplit('/').next().unwrap_or("Video").to_string()))
+                .unwrap_or_else(|| "New Tab".into());
+            draw_shadow(&mut canvas,&tc,tx,6,tabw-8,30,8);
+            draw_rounded(&mut canvas,&tc,tx,6,tabw-8,30,8,tc_col);
+            if active_tab { draw_rounded(&mut canvas,&tc,tx,32,tabw-8,4,2,accent); }
+            draw_text_fit(&mut canvas,&fonts.regular,&title,tx+10,tabw-28,11,fg);
+            hits.push(Hit{x:tx,y:6,w:tabw-8,h:30,route:format!("T{}",t),is_button:false});
+        }
+        let px = 10 + ntabs as i32 * tabw;
+        draw_rounded(&mut canvas,&tc,px,6,30,30,8,accent);
+        draw_text(&mut canvas,&fonts.bold,"+",px+9,10,Color::WHITE);
+        hits.push(Hit{x:px,y:6,w:30,h:30,route:"N".into(),is_button:false});
 
         // toolbar
         canvas.set_draw_color(surface); canvas.fill_rect(Rect::new(0, tabbar, 9999, toolbar as u32)).ok();
@@ -268,37 +285,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         draw_text(&mut canvas, &fonts.regular, &ph, 108, ty + 7, fg);
         hits.push(Hit { x: 96, y: ty, w: 1000, h: 34, route: "A".into(), is_button: false });
 
-        let ctop = tabbar + toolbar;
-
-        /* persistent nav bar (always-visible buttons) */
-        if tabs[active].site.is_some() {
-            let nav_y = ctop as i32;
-            canvas.set_draw_color(surface);
-            canvas.fill_rect(Rect::new(0, nav_y, win_w as u32, 40)).ok();
-            let navs = [("Home","/"),("Upload","upload://"),("Videos","/videos"),("Account","/account")];
-            let mut nx = 20;
-            for (label, route) in navs {
-                let w = 90i32;
-                let hov = mx>=nx && mx<=nx+w && my>=nav_y && my<=nav_y+32;
-                let c = if hov { Color::RGB(accent.r.saturating_add(30),accent.g.saturating_add(30),accent.b.saturating_add(30)) } else { accent };
-                draw_rounded(&mut canvas,&tc,nx,nav_y+4,w,32,8,c);
-                draw_text_centered(&mut canvas,&fonts.bold,label,nx,w,nav_y+10,Color::WHITE);
-                hits.push(Hit{x:nx,y:nav_y+4,w,h:32,route:route.to_string(),is_button:true});
-                nx += w + 10;
-            }
-        }
-        let content_top = ctop + if tabs[active].site.is_some() { 40 } else { 0 };
+let ctop = tabbar + toolbar;
+        let content_top = ctop;
         match &tabs[active].site {
             None => {
-                draw_text(&mut canvas, &fonts.big, "BinaryWeb Browser", 60, ctop + 60, fg);
-                draw_text(&mut canvas, &fonts.regular, "A native, binary web browser.", 60, ctop + 115, fg);
-                draw_text(&mut canvas, &fonts.italic, "Binary Web is not stable in Virtual Machines, be careful!", 60, ctop + 145, Color::RGBA(255, 180, 0, 255));
+                /* modern centered hero */
+                let cx = win_w / 2;
+                draw_text_centered(&mut canvas, &fonts.big, "BinaryWeb", 0, win_w, ctop + 70, fg);
+                draw_text_centered(&mut canvas, &fonts.regular, "A native, binary web browser.", 0, win_w, ctop + 120, fg);
                 if !status.is_empty() {
-                    draw_text(&mut canvas, &fonts.regular, &status, 60, ctop + 150, accent);
+                    draw_text_centered(&mut canvas, &fonts.regular, &status, 0, win_w, ctop + 150, accent);
                 }
-                draw_rounded(&mut canvas, &tc, 60, ctop + 200, 190, 48, 12, accent);
-                draw_text(&mut canvas, &fonts.bold, "Open File...", 86, ctop + 213, Color::WHITE);
-                hits.push(Hit { x: 60, y: ctop + 200, w: 190, h: 48, route: "O".into(), is_button: false });
+                /* quick action tiles */
+                let tiles = [("Open File", "O"), ("New Tab", "N")];
+                let tw = 180; let gap = 20;
+                let total = (tiles.len() as i32)*tw + (tiles.len() as i32-1)*gap;
+                let mut tx = cx - total/2;
+                for (label, route) in tiles {
+                    let ty = ctop + 200;
+                    let hov = mx>=tx && mx<=tx+tw && my>=ty && my<=ty+70;
+                    let c = if hov { Color::RGB(accent.r.saturating_add(30),accent.g.saturating_add(30),accent.b.saturating_add(30)) } else { surface };
+                    draw_shadow(&mut canvas,&tc,tx,ty,tw,70,16);
+                    draw_rounded(&mut canvas,&tc,tx,ty,tw,70,16,c);
+                    draw_text_centered(&mut canvas,&fonts.bold,label,tx,tw,ty+24,fg);
+                    hits.push(Hit{x:tx,y:ty,w:tw,h:70,route:route.into(),is_button:false});
+                    tx += tw + gap;
+                }
             }
             Some(s) => {
                 let theme = &s.theme;
@@ -328,7 +340,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }
                 }
+                /* skip page's own blocks on /account (account info replaces them) */
                 for b in &s.pages[s.current].blocks {
+                    if s.pages[s.current].path == "/account" && b.kind != OP_BUTTON { continue; }
                     match b.kind {
                         OP_HEADING | OP_TITLE => { draw_text_centered(&mut canvas, &fonts.big, &b.text, 40, win_w - 80, y, fg_c); y += 54; }
                         OP_EYEBROW => { draw_text_centered(&mut canvas, &fonts.italic, &b.text, 40, win_w - 80, y, accent_c); y += 30; }

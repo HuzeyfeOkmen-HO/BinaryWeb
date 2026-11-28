@@ -1,9 +1,10 @@
 [Desktop Entry]
 Name=BinaryWeb Browser
-Comment=Browse .bwsite packages and bw:// addresses
-Exec=/home/huzeyfe/Masaüstü/BinaryWeb/build/bw-browser %f
+Comment=Browse .bwsite packages and bw:// addresses over BWT
+Exec=/home/huzeyfe/Masaüstü/BinaryWeb/rust/target/release/bw-client %f
 Icon=applications-internet
 Type=Application
 Terminal=false
 Categories=Network;WebBrowser;
 MimeType=x-scheme-handler/bw;application/x-bwsite;
+StartupWMClass=BinaryWebBrowser
