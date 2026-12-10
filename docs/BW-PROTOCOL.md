@@ -6,30 +6,26 @@ BW Protocol is a next-generation, binary-native, decentralized network protocol 
 ## Core Principles
 
 ### 1. Security-First
-- **Post-Quantum Cryptography**: Kyber1024 key exchange, Dilithium3 signatures
-- **Perfect Forward Secrecy**: Every session uses unique ephemeral keys
-- **Zero-Knowledge Proofs**: Node identity verification without exposing private data
-- **Hardware-backed Security**: TPM/TEE integration optional but supported
+- **Post-Quantum Cryptography**: ML-KEM handshake (client-to-server encapsulation), AES-256-GCM session encryption.
+- **Perfect Forward Secrecy**: Every session uses unique ephemeral keys derived from the ML-KEM shared secret.
+- **BinaryWeb-owned crypto**: AES-NI + PCLMULQDQ assembly kernels; SHA-256; constant-time compare; secure zero/alloc/free; hardware CRC32C.
+- No external TLS/OpenSSL/libsodium required for the protocol path.
 
 ### 2. Performance-Optimized
-- **Binary Protocol**: No text parsing overhead
-- **UDP-based Transport**: 0-RTT connection establishment
-- **QUIC-inspired**: Multiplexed streams, congestion control
-- **Protocol Buffers**: Efficient serialization
-- **Connection Pooling**: Reuse connections across requests
+- **Binary Protocol**: No text parsing overhead.
+- **Raw-IP transport**: BW frames carried directly over IP (protocol number 253), no TCP/UDP.
+- **QUIC-inspired**: Multiplexed streams, ACK-based reliability with retransmit, RTT tracking, congestion control, pacing window (32 chunks).
+- **Same-host transport**: `bwkm` kernel module (`/dev/bwkm`), 8 slots / 4 peer pairs, ring=64, directional rings.
 
 ### 3. Decentralized Mesh
-- **P2P Architecture**: No central servers required
-- **DHT-based Discovery**: Kademlia-style distributed hash table
-- **Content Addressing**: IPFS-style content addressing
-- **Redundancy**: Automatic replication across nodes
-- **Self-Healing**: Network adapts to node failures
+- **P2P Architecture**: No central servers required.
+- **Discovery**: mDNS/multicast on 224.0.0.1:5353 + DHT scaffold.
+- Content and peer discovery are work in progress.
 
 ### 4. Privacy-Respecting
-- **End-to-End Encryption**: Only endpoints can decrypt content
-- **Metadata Protection**: Minimized observable metadata
-- **Anonymous Routing**: Optional onion routing layer
-- **No Tracking**: Built-in anti-fingerprinting
+- **End-to-End Encryption**: Only endpoints can decrypt content (AES-256-GCM).
+- **Metadata Protection**: stream_id is authenticated as big-endian AAD.
+- No tracking / no fingerpinting hooks in the protocol path.
 
 ## Protocol Stack
 
@@ -37,11 +33,11 @@ BW Protocol is a next-generation, binary-native, decentralized network protocol 
 ┌─────────────────────────────────┐
 │  BW Application Layer (.bwsite) │
 ├─────────────────────────────────┤
-│  BW Security Layer (Post-Quantum)│
+│  BW Security Layer (AES-256-GCM) │
 ├─────────────────────────────────┤
-│  BW Transport (QUIC-like UDP)   │
+│  BW Transport (BWT over raw IP)  │
 ├─────────────────────────────────┤
-│  BW Discovery (DHT/Multicast)   │
+│  BW Discovery (mDNS + DHT)       │
 ├─────────────────────────────────┤
 │  IP Network (IPv4/IPv6)         │
 └─────────────────────────────────┘
@@ -50,63 +46,46 @@ BW Protocol is a next-generation, binary-native, decentralized network protocol 
 ## BW URI Format
 
 ```
-bw://[node-id]/[content-hash]
-bw://[node-id]/[route-path]
-bw://[multicast-group]/[service-name]
-bw://[private]/[encrypted-session]
+bw://[host]:[port]/[path]
 ```
 
 Examples:
 ```
-bw://k1a2b3c4d5e6f7g8h9i0j1k2l3m4n5o6p7q8r9s0t1u2v3w4x5y6z7/content/QmHash
-bw://local-node/binary-web.bwsite
-bw://mesh/discovery
-bw://private/session-a1b2c3d4
+bw://127.0.0.1:8443/profile_picture.jxl
+bw://bw.binaryweb.com/
+bw://192.168.1.100:8443/binary-web.bwsite
 ```
 
 ## BW Security Layer
 
-### Key Exchange (Kyber1024)
-```
-Client                      Server
-  |                           |
-  |--- Kyber Public Key ----->|
-  |                           |
-  |<-- Kyber Public Key ------|
-  |                           |
-  |--- Encrypted Shared Key ->|
-  |                           |
-  |<-- Session Confirmation --|
-  |                           |
-```
+### Key Exchange (ML-KEM handshake)
+1. Client connects with a fresh ephemeral keypair; sends SYN (leg 1) carrying its ML-KEM public key.
+2. Server stores the SYN_RECEIVED entry keyed by the client's ephemeral `src_port`.
+3. Client sends leg 2: an `EncapsulatedSecret` (ML-KEM encapsulation to the server's public key).
+4. Server decapsulates to the shared secret, derives the AES-256-GCM session key, transitions the connection to ESTABLISHED.
+5. Stream encryption uses nonce base 8 bytes; stream_id is big-endian AAD.
 
-### Authentication (Dilithium3)
-- Each node has a long-term identity key pair
-- Session keys are signed with identity keys
-- Certificate-less operation possible
-- Web of Trust for node reputation
-
-### Encryption (XChaCha20-Poly1305)
-- AEAD encryption with authenticated data
-- 256-bit keys, 96-bit nonces
-- Key rotation every 1GB of data
-- Replay attack prevention
+### Encryption
+- **AES-256-GCM** AEAD encryption with authenticated data.
+- 256-bit keys, 96-bit nonces (8-byte base + 4-byte counter).
+- Nonce base widened 4→8 bytes to reduce cross-direction collision surface.
 
 ## BW Transport Layer
 
-### QUIC-like Features
-- Stream multiplexing
-- Connection migration
-- Loss recovery
-- Congestion control (BBR)
-- 0-RTT data for repeated connections
+### Reliability Features
+- Stream multiplexing (multiple streams per connection).
+- Loss recovery: ACK-based with retransmission (max 12 retries, 500 ms timeout).
+- Congestion control: pacing window (6→32 chunks), `sched_yield` send drain.
+- Client receive: brief poll instead of 20 ms sleep.
+- Connection state machine: SYN_SENT → SYN_RECEIVED → ESTABLISHED → FIN_RECEIVED → CLOSED.
 
-### Binary Frame Format
+### Binary Frame Format (20-byte header)
 ```
-┌──────────┬──────────┬──────────┬──────────┐
-│ Type (1) │ Length(3) │ StreamID │ Payload  │
-└──────────┴──────────┴──────────┴──────────┘
+┌──────────┬──────────┬──────────┬──────────┬──────────┬──────────┐
+│ Type (1) │ Length(3)│ StreamID (4)│ Sequence(8)│ dst_port(2)│ src_port(2)│
+└──────────┴──────────┴──────────┴──────────┴──────────┴──────────┘
 ```
+20 bytes total.
 
 Frame Types:
 - `0x01`: DATA
@@ -116,172 +95,77 @@ Frame Types:
 - `0x05`: PING
 - `0x06`: DISCOVERY
 
+### Transport security guards
+- stream_id as big-endian AAD in AES-256-GCM.
+- Leg-2 replay downgrade prevented: encapsulated-secret SYN without a matching pending entry is dropped.
+- SYN on an established `src_port` is dropped (never tears down an ESTABLISHED encrypted session).
+- SYN_RECEIVED timeout sweep (30 s); ESTABLISHED idle cleanup (5 s on new SYN, 60 s periodic).
+- Client sends FIN on disconnect (`bw_transport_connection_close`).
+- Tiny-frame decrypt bypass guard (undersized encrypted frame drops).
+- Client ACK `bytes_in_flight` underflow guard.
+- Directory traversal (`..`) rejection in fileshare server.
+- `CAP_NET_RAW` required for NET_PEER/NET_LISTEN ioctls.
+
 ## BW Discovery Protocol
 
 ### Local Network (mDNS + Multicast)
-- UDP multicast on 224.0.0.1:5353
-- Announce node presence
-- Discover peers automatically
-- Service advertisement
+- UDP multicast on 224.0.0.1:5353.
+- Announce node presence; discover peers automatically; service advertisement.
 
-### Global Network (DHT)
-- Kademlia DHT for content routing
-- Node ID = SHA-256(public_key)
-- Content ID = SHA-256(content)
-- k-bucket routing table
-
-### Bootstrap Nodes
-- Hardcoded seed nodes
-- DNS TXT records for bootstrap
-- Manual peer list configuration
-
-## BW Mesh Network
-
-### Content Replication
-- Automatic replication to k closest nodes
-- Configurable replication factor (default: 3)
-- Geographic distribution
-- Bandwidth-aware selection
-
-### Content Addressing
-- IPFS-style: content_hash = SHA-256(content)
-- Immutable addressing
-- Deduplication
-- Version pinning with Merkle DAG
-
-### Caching Strategy
-- LRU cache with size limits
-- TTL-based invalidation
-- Prefetch for linked content
-- Cache hit optimization
+### Global Network (DHT scaffold)
+- Node ID = SHA-256(signing public key).
+- Kademlia-style DHT for content routing (work in progress).
 
 ## BW Server Implementation
 
-### Multi-Server Support
-```c
-// Start server on multiple interfaces
-bw_server_config_t config = {
-    .interfaces = { "eth0", "wlan0", "lo" },
-    .port = 8443,
-    .max_connections = 1000,
-    .enable_discovery = true,
-    .enable_replication = true,
-    .replication_factor = 3
-};
-
-bw_server_t *server = bw_server_create(&config);
-bw_server_start(server);
-```
-
 ### Directory Sharing
 ```c
-// Share a directory with .bwsite files
-bw_share_directory(server, "/home/user/bw-sites", "/public");
+// Start server on port 8443 sharing ./bw-sites
+./build/bw-server --port 8443 --directory bw-sites
 ```
 
-### Security Features
-- Rate limiting per IP
-- Connection timeouts
-- IP whitelist/blacklist
-- Resource quotas per node
+### Security features
+- Rate limits per slot.
+- Connection timeouts.
+- Directory traversal rejection (`..` path components refused).
+- `CAP_NET_RAW` guard on NET_PEER/NET_LISTEN ioctls.
 
 ## BW Client Implementation
 
 ### Connection Establishment
 ```c
-bw_client_t *client = bw_client_create();
-
-// Connect to a specific node
-bw_connection_t *conn = bw_connect(client, "bw://node-id/content-hash");
-
-// Or discover automatically
-bw_connection_t *conn = bw_discover_and_connect(client, "content-hash");
-
-// Request content
-bw_content_t *content = bw_request(conn, "/binary-web.bwsite");
+// Download over bw://
+./build/bw-client get bw://127.0.0.1:8443/profile_picture.jxl
 ```
 
-### Caching
-- Local cache of requested content
-- Automatic validation
-- Preload on navigation
-- Background refresh
+- Fresh ephemeral keypair per connection.
+- Two-legged ML-KEM handshake completed before any application data.
+- FIN sent on disconnect.
 
 ## Comparison with HTTP/HTTPS
 
 | Feature | HTTP/HTTPS | BW Protocol |
-|---------|-----------|------------|
+|---------|-----------|-------------|
 | Format | Text-based | Binary |
-| Encryption | TLS 1.3 | Post-Quantum |
-| Key Exchange | ECDHE | Kyber1024 |
-| Transport | TCP | UDP (QUIC-like) |
-| RTT | 1-2 RTT | 0-1 RTT |
-| Architecture | Client-Server | P2P Mesh |
-| Discovery | DNS | DHT + mDNS |
-| Caching | CDN-only | Distributed |
-| Centralization | High | Low |
-| Privacy | Limited | Strong |
-
-## Performance Targets
-
-- **Connection Setup**: <10ms (0-RTT)
-- **Throughput**: >1 Gbps on local network
-- **Latency**: <5ms LAN, <50ms WAN
-- **CPU Overhead**: <5% per connection
-- **Memory**: <1MB per active connection
-
-## Security Guarantees
-
-- **Confidentiality**: End-to-end encryption
-- **Integrity**: Authenticated encryption
-- **Authentication**: Node identity verification
-- **Forward Secrecy**: Perfect forward secrecy
-- **Replay Protection**: Nonce-based
-- **DOS Resistance**: Rate limiting, proof-of-work
-
-## Future Extensions
-
-- Anonymous routing layer
-- Smart contract integration
-- Resource economy (BW tokens)
-- Mobile optimization
-- IoT device support
-- Satellite/Starlink integration
-
-## Migration Path
-
-### Phase 1: Core Protocol
-- Implement basic security layer
-- UDP transport
-- Simple discovery
-
-### Phase 2: Mesh Network
-- DHT implementation
-- Content replication
-- Caching
-
-### Phase 3: Advanced Features
-- Anonymous routing
-- Smart contracts
-- Economy
-
-### Phase 4: Ecosystem
-- Mobile apps
-- IoT support
-- Global deployment
+| Encryption | TLS 1.3 | AES-256-GCM over ML-KEM session |
+| Key Exchange | ECDHE | ML-KEM (post-quantum) |
+| Transport | TCP/UDP | Raw IP proto 253 (+ bwkm kernel module) |
+| Discovery | DNS | mDNS + DHT scaffold |
+| Architecture | Client-Server | P2P-capable |
 
 ## Implementation Status
 
 ### Phase 1: Core Protocol ✅
-- [x] Security layer (X25519 key exchange + Ed25519 signatures + XChaCha20-Poly1305 encryption)
-- [x] Transport layer (QUIC-like UDP with stream multiplexing)
-- [x] Discovery protocol (mDNS/multicast with keypair integration)
+- [x] Security layer (ML-KEM handshake + AES-256-GCM session encryption)
+- [x] Transport layer (raw IP proto 253 + bwkm kernel module, stream multiplexing)
+- [x] Discovery protocol (mDNS/multicast)
 - [x] Connection state machine (SYN/SYN-ACK/FIN handshake)
 - [x] ACK/retransmission mechanism with RTT tracking
-- [x] Congestion control (slow start + congestion avoidance)
-- [x] Frame encryption/decryption integration
+- [x] Congestion control (pacing window 32 chunks)
+- [x] Frame encryption/decryption with big-endian stream_id AAD
 - [x] Server daemon (bw-server)
 - [x] Client library (bw-client)
+- [x] E2EE streaming fileshare (byte-identical downloads verified)
 
 ### Phase 2: Mesh Network (In Progress)
 - [ ] DHT implementation (Kademlia)
@@ -299,35 +183,32 @@ bw_content_t *content = bw_request(conn, "/binary-web.bwsite");
 - [ ] Mobile apps
 - [ ] IoT support
 - [ ] Global deployment
-- [ ] Benchmarking
 - [ ] Security audit
 
 ## Current Capabilities
 
 ### Security
-- **Key Exchange**: X25519 (ECDH) with encapsulation/decapsulation
-- **Signatures**: Ed25519 for node identity
-- **Encryption**: XChaCha20-Poly1305 AEAD
-- **Session Management**: HKDF-like key derivation with rotation
-- **Perfect Forward Secrecy**: Ephemeral keys per session
+- **Key Exchange**: ML-KEM handshake with encapsulation/decapsulation.
+- **Signatures**: ML-DSA-65 scaffold.
+- **Encryption**: AES-256-GCM AEAD.
+- **Session Management**: Shared-secret key derivation with nonce base 8 bytes.
+- **Perfect Forward Secrecy**: Ephemeral keys per session.
 
 ### Transport
-- **Protocol**: UDP with QUIC-like framing
-- **Stream Multiplexing**: Up to 256 concurrent streams per connection
-- **Reliability**: ACK-based with retransmission (max 3 retries)
-- **Congestion Control**: Slow start + congestion avoidance
-- **Connection State**: SYN/SYN-ACK/FIN handshake
-- **Frame Types**: DATA, ACK, SYN, FIN, PING, DISCOVERY
+- **Protocol**: Raw IP (proto 253) with QUIC-like framing.
+- **Stream Multiplexing**: Multiple streams per connection.
+- **Reliability**: ACK-based with retransmission (max 12 retries).
+- **Congestion Control**: Pacing window 32 chunks.
+- **Connection State**: SYN/SYN-ACK/FIN handshake.
+- **Frame Types**: DATA, ACK, SYN, FIN, PING, DISCOVERY.
 
 ### Discovery
-- **Local Network**: mDNS/multicast on 224.0.0.1:5353
-- **Node Identity**: SHA-256 derived from public key
-- **Peer Management**: Up to 256 peers with timeout tracking
-- **Service Advertisement**: Up to 16 advertised services
-- **Key Integration**: Announce messages use real node IDs
+- **Local Network**: mDNS/multicast on 224.0.0.1:5353.
+- **Node Identity**: SHA-256 derived from public key.
+- **Peer Management**: Per-slot connection tracking (8 slots).
 
 ### Server/Client
-- **Server**: UDP socket with connection tracking (max 1000)
-- **Client**: Connection management with automatic SYN sending
-- **Key Exchange**: Integrated into connection establishment
-- **Frame Processing**: Automated ACK handling and retransmission
+- **Server**: Raw-IP socket with connection tracking (8 slots), bwkm-backed.
+- **Client**: Connection management with automatic SYN sending.
+- **Key Exchange**: Integrated into connection establishment (two legs).
+- **Frame Processing**: Automated ACK handling and retransmission.

@@ -29,6 +29,7 @@
 
 #define BW_DISCOVERY_MULTICAST_PORT 5353
 #define BW_DISCOVERY_MULTICAST_GROUP "224.0.0.1"
+#define BW_DISCOVERY_MULTICAST_GROUP6 "ff02::b2"
 #define BW_DISCOVERY_MAX_PEERS 256
 #define BW_DISCOVERY_NODE_ID_SIZE 32U
 #define BW_DISCOVERY_MAX_ADVERTISED_SERVICES 16
@@ -36,6 +37,7 @@
 typedef struct {
     uint8_t node_id[BW_DISCOVERY_NODE_ID_SIZE];
     char address[64];  /* IPv4 or IPv6 string */
+    char mac[18];      /* peer hardware MAC "aa:bb:...", "" when unknown */
     uint16_t port;
     uint64_t last_seen;
     uint32_t latency_ms;
@@ -54,6 +56,7 @@ typedef struct {
     BwDiscoveryService services[BW_DISCOVERY_MAX_ADVERTISED_SERVICES];
     size_t service_count;
     int multicast_socket;
+    int multicast_socket6;
     bool is_running;
     BwSecurityKeyPair *keypair;
     void *user_data;

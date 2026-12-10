@@ -22,6 +22,7 @@
  */
 
 #include "bwc/bw_discovery.h"
+#include "bwc/bw_netaddr.h"
 #include "bwc/bw_security.h"
 
 #include <arpa/inet.h>
@@ -77,6 +78,7 @@ BwDiscoveryContext *bw_discovery_create(void)
     }
 
     ctx->multicast_socket = -1;
+    ctx->multicast_socket6 = -1;
     ctx->is_running = false;
     ctx->peer_count = 0U;
     ctx->service_count = 0U;
@@ -97,6 +99,9 @@ void bw_discovery_destroy(BwDiscoveryContext *const ctx)
 
     if (ctx->multicast_socket >= 0) {
         close(ctx->multicast_socket);
+    }
+    if (ctx->multicast_socket6 >= 0) {
+        close(ctx->multicast_socket6);
     }
 
     free(ctx);
@@ -157,6 +162,75 @@ static bool setup_multicast_socket(BwDiscoveryContext *const ctx)
     return true;
 }
 
+/* IPv6 counterpart of setup_multicast_socket: link-local multicast group
+ * ff02::b2 on the same port. Failure is non-fatal: discovery degrades
+ * to IPv4-only instead of refusing to start. */
+static bool setup_multicast_socket6(BwDiscoveryContext *const ctx)
+{
+    const int sock = socket(AF_INET6, SOCK_DGRAM | SOCK_CLOEXEC, IPPROTO_UDP);
+    if (sock < 0) {
+        (void)fprintf(stderr, "bwc: IPv6 multicast unavailable (%s), IPv4-only discovery\n",
+                      strerror(errno));
+        return false;
+    }
+
+    int reuse = 1;
+    if (setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse)) < 0) {
+        (void)fprintf(stderr, "bwc: failed to set SO_REUSEADDR (v6): %s\n", strerror(errno));
+        close(sock);
+        return false;
+    }
+
+    /* Keep this socket IPv6-only so it never collides with the IPv4 one */
+    int v6only = 1;
+    if (setsockopt(sock, IPPROTO_IPV6, IPV6_V6ONLY, &v6only, sizeof(v6only)) < 0) {
+        (void)fprintf(stderr, "bwc: failed to set IPV6_V6ONLY: %s\n", strerror(errno));
+        close(sock);
+        return false;
+    }
+
+    struct sockaddr_in6 addr6;
+    (void)memset(&addr6, 0, sizeof(addr6));
+    addr6.sin6_family = AF_INET6;
+    addr6.sin6_addr = in6addr_any;
+    addr6.sin6_port = htons(BW_DISCOVERY_MULTICAST_PORT);
+
+    if (bind(sock, (struct sockaddr *)&addr6, sizeof(addr6)) < 0) {
+        (void)fprintf(stderr, "bwc: failed to bind IPv6 multicast socket: %s\n",
+                      strerror(errno));
+        close(sock);
+        return false;
+    }
+
+    struct ipv6_mreq mreq6;
+    (void)memset(&mreq6, 0, sizeof(mreq6));
+    if (inet_pton(AF_INET6, BW_DISCOVERY_MULTICAST_GROUP6, &mreq6.ipv6mr_multiaddr) != 1) {
+        (void)fprintf(stderr, "bwc: invalid IPv6 multicast group\n");
+        close(sock);
+        return false;
+    }
+    mreq6.ipv6mr_interface = 0; /* any interface */
+
+    if (setsockopt(sock, IPPROTO_IPV6, IPV6_JOIN_GROUP, &mreq6, sizeof(mreq6)) < 0) {
+        (void)fprintf(stderr, "bwc: failed to join IPv6 multicast group: %s\n",
+                      strerror(errno));
+        close(sock);
+        return false;
+    }
+
+    /* IPV6_MULTICAST_HOPS takes an int (unlike the IPv4 TTL byte) */
+    int hops = 1;
+    if (setsockopt(sock, IPPROTO_IPV6, IPV6_MULTICAST_HOPS, &hops, sizeof(hops)) < 0) {
+        (void)fprintf(stderr, "bwc: failed to set IPv6 multicast hop limit: %s\n",
+                      strerror(errno));
+        close(sock);
+        return false;
+    }
+
+    ctx->multicast_socket6 = sock;
+    return true;
+}
+
 bool bw_discovery_start(BwDiscoveryContext *const ctx)
 {
     if (ctx == nullptr) {
@@ -171,6 +245,9 @@ bool bw_discovery_start(BwDiscoveryContext *const ctx)
         return false;
     }
 
+    /* Dual-stack discovery: IPv6 multicast is best-effort on top of IPv4 */
+    (void)setup_multicast_socket6(ctx);
+
     ctx->is_running = true;
     return true;
 }
@@ -184,6 +261,10 @@ bool bw_discovery_stop(BwDiscoveryContext *const ctx)
     if (ctx->multicast_socket >= 0) {
         close(ctx->multicast_socket);
         ctx->multicast_socket = -1;
+    }
+    if (ctx->multicast_socket6 >= 0) {
+        close(ctx->multicast_socket6);
+        ctx->multicast_socket6 = -1;
     }
 
     ctx->is_running = false;
@@ -227,7 +308,19 @@ bool bw_discovery_announce(BwDiscoveryContext *const ctx, const uint16_t port)
         }
     }
 
-    /* Send to multicast group */
+    /* Advertise the real device identity (interface name, MAC, IPs) so
+     * peers and the LAN/modem see the hardware address, not an invented
+     * one. Payload format: "ifname mac=aa:.. ipv4=.. ipv6=.." */
+    {
+        char identity[160];
+        if (bw_device_identity(nullptr, identity, sizeof(identity))) {
+            size_t len = 0;
+            bw_append_text((char *)(void *)msg.data, sizeof(msg.data), &len, identity);
+            msg.data_length = (uint16_t)len;
+        }
+    }
+
+    /* Send to both multicast groups (dual-stack discovery) */
     struct sockaddr_in addr;
     (void)memset(&addr, 0, sizeof(addr));
     addr.sin_family = AF_INET;
@@ -236,11 +329,26 @@ bool bw_discovery_announce(BwDiscoveryContext *const ctx, const uint16_t port)
 
     const ssize_t sent = sendto(ctx->multicast_socket, &msg, sizeof(msg), 0,
                                 (struct sockaddr *)&addr, sizeof(addr));
-    if (sent < 0) {
+
+    ssize_t sent6 = -1;
+    if (ctx->multicast_socket6 >= 0) {
+        struct sockaddr_in6 addr6;
+        (void)memset(&addr6, 0, sizeof(addr6));
+        addr6.sin6_family = AF_INET6;
+        addr6.sin6_port = htons(BW_DISCOVERY_MULTICAST_PORT);
+        if (inet_pton(AF_INET6, BW_DISCOVERY_MULTICAST_GROUP6, &addr6.sin6_addr) == 1) {
+            sent6 = sendto(ctx->multicast_socket6, &msg, sizeof(msg), 0,
+                           (struct sockaddr *)&addr6, sizeof(addr6));
+        }
+    }
+
+    if (sent < 0 && sent6 < 0) {
         (void)fprintf(stderr, "bwc: failed to send announce: %s\n", strerror(errno));
         return false;
     }
 
+    BW_DEBUG("bwc[discovery]: announce sent v4=%zd v6=%zd port=%u\n",
+             sent, sent6, (unsigned)port);
     return true;
 }
 
@@ -413,6 +521,40 @@ bool bw_discovery_set_service_callback(BwDiscoveryContext *const ctx,
     return true;
 }
 
+/* Extract "mac=aa:bb:..." from an announce payload. Empty on absence
+ * or malformed input. Bounds are clamped to what was actually received. */
+static void bw_discovery_parse_payload_mac(const BwDiscoveryMessage *const msg,
+                                           const ssize_t received,
+                                           char *const mac_out,
+                                           const size_t mac_size)
+{
+    if (!mac_out || mac_size == 0) return;
+    mac_out[0] = '\0';
+    const size_t header = offsetof(BwDiscoveryMessage, data);
+    if (!msg || received <= (ssize_t)header) return;
+    size_t avail = (size_t)received - header;
+    if (avail > sizeof(msg->data)) avail = sizeof(msg->data);
+    size_t want = msg->data_length;
+    if (want > avail) want = avail;
+    for (size_t i = 0; i + 4 <= want; i++) {
+        if (memcmp(msg->data + i, "mac=", 4) != 0) continue;
+        char token[18];
+        size_t tlen = 0;
+        size_t j = i + 4;
+        while (j < want && tlen < sizeof(token) - 1 &&
+               msg->data[j] != ' ' && msg->data[j] != '\0') {
+            token[tlen++] = (char)msg->data[j];
+            j++;
+        }
+        token[tlen] = '\0';
+        uint8_t mac[6];
+        if (bw_mac_parse(token, mac)) {
+            (void)bw_mac_to_string(mac, mac_out, mac_size);
+        }
+        return;
+    }
+}
+
 bool bw_discovery_process_events(BwDiscoveryContext *const ctx, const int timeout_ms)
 {
     if (ctx == nullptr || !ctx->is_running) {
@@ -431,8 +573,15 @@ bool bw_discovery_process_events(BwDiscoveryContext *const ctx, const int timeou
     fd_set read_fds;
     FD_ZERO(&read_fds);
     FD_SET(ctx->multicast_socket, &read_fds);
+    int maxfd = ctx->multicast_socket;
+    if (ctx->multicast_socket6 >= 0) {
+        FD_SET(ctx->multicast_socket6, &read_fds);
+        if (ctx->multicast_socket6 > maxfd) {
+            maxfd = ctx->multicast_socket6;
+        }
+    }
 
-    const int ready = select(ctx->multicast_socket + 1, &read_fds, nullptr, nullptr, &tv);
+    const int ready = select(maxfd + 1, &read_fds, nullptr, nullptr, &tv);
     if (ready < 0) {
         (void)fprintf(stderr, "bwc: select error: %s\n", strerror(errno));
         return false;
@@ -443,13 +592,24 @@ bool bw_discovery_process_events(BwDiscoveryContext *const ctx, const int timeou
         return true;
     }
 
-    /* Receive message */
-    BwDiscoveryMessage msg;
-    struct sockaddr_in from_addr;
-    socklen_t from_len = sizeof(from_addr);
+    /* Receive from whichever family signalled readiness */
+    int src_fd = -1;
+    if (ctx->multicast_socket6 >= 0 && FD_ISSET(ctx->multicast_socket6, &read_fds)) {
+        src_fd = ctx->multicast_socket6;
+    } else if (FD_ISSET(ctx->multicast_socket, &read_fds)) {
+        src_fd = ctx->multicast_socket;
+    }
+    if (src_fd < 0) {
+        return true;
+    }
 
-    const ssize_t received = recvfrom(ctx->multicast_socket, &msg, sizeof(msg), 0,
-                                      (struct sockaddr *)&from_addr, &from_len);
+    BwDiscoveryMessage msg;
+    struct sockaddr_storage from_storage;
+    (void)memset(&from_storage, 0, sizeof(from_storage));
+    socklen_t from_len = (socklen_t)sizeof(from_storage);
+
+    const ssize_t received = recvfrom(src_fd, &msg, sizeof(msg), 0,
+                                      (struct sockaddr *)&from_storage, &from_len);
     if (received < 0) {
         (void)fprintf(stderr, "bwc: recvfrom error: %s\n", strerror(errno));
         return false;
@@ -459,10 +619,24 @@ bool bw_discovery_process_events(BwDiscoveryContext *const ctx, const int timeou
     switch (msg.type) {
         case BW_DISCOVERY_MSG_ANNOUNCE: {
             BwDiscoveryPeer peer;
+            (void)memset(&peer, 0, sizeof(peer));
             (void)memcpy(peer.node_id, msg.node_id, BW_DISCOVERY_NODE_ID_SIZE);
             peer.port = ntohs(msg.port);
-            (void)snprintf(peer.address, sizeof(peer.address), "%s",
-                          inet_ntoa(from_addr.sin_addr));
+            if (from_storage.ss_family == AF_INET6) {
+                const struct sockaddr_in6 *sin6 =
+                    (const struct sockaddr_in6 *)(const void *)&from_storage;
+                (void)inet_ntop(AF_INET6, &sin6->sin6_addr,
+                                peer.address, sizeof(peer.address));
+            } else if (from_storage.ss_family == AF_INET) {
+                const struct sockaddr_in *sin =
+                    (const struct sockaddr_in *)(const void *)&from_storage;
+                (void)snprintf(peer.address, sizeof(peer.address), "%s",
+                               inet_ntoa(sin->sin_addr));
+            }
+            bw_discovery_parse_payload_mac(&msg, received, peer.mac, sizeof(peer.mac));
+            BW_DEBUG("bwc[discovery]: peer seen %02x%02x%02x%02x @ %s:%u mac %s\n",
+                     peer.node_id[0], peer.node_id[1], peer.node_id[2], peer.node_id[3],
+                     peer.address, (unsigned)peer.port, peer.mac[0] ? peer.mac : "-");
             peer.last_seen = (uint64_t)time(nullptr);
             peer.latency_ms = 0;
             peer.is_online = true;

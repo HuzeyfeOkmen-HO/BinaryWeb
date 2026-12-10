@@ -270,8 +270,15 @@ bool bw_fileshare_scan_directory(BwFileShareContext *const ctx)
 
         /* Build full path */
         char full_path[BW_FILESHARE_MAX_PATH];
-        (void)snprintf(full_path, sizeof(full_path), "%s/%s",
-                      ctx->base_directory, entry->d_name);
+        const size_t base_len = strlen(ctx->base_directory);
+        const size_t name_len = strlen(entry->d_name);
+        const size_t need = base_len + 1U + name_len + 1U;
+        if (need < base_len || need > sizeof(full_path)) {
+            continue; /* path too long — skip this entry */
+        }
+        (void)memcpy(full_path, ctx->base_directory, base_len);
+        full_path[base_len] = '/';
+        (void)memcpy(full_path + base_len + 1U, entry->d_name, name_len + 1U);
 
         /* Check if it's a regular file */
         struct stat info;
@@ -314,7 +321,15 @@ bool bw_fileshare_write_content(BwFileShareContext *const ctx, const char *const
 
     /* Build full path */
     char full_path[BW_FILESHARE_MAX_PATH];
-    (void)snprintf(full_path, sizeof(full_path), "%s/%s", ctx->base_directory, path);
+    const size_t base_len = strlen(ctx->base_directory);
+    const size_t name_len = strlen(path);
+    const size_t need = base_len + 1U + name_len + 1U;
+    if (need < base_len || need > sizeof(full_path)) {
+        return false; /* path too long — never write to a truncated path */
+    }
+    (void)memcpy(full_path, ctx->base_directory, base_len);
+    full_path[base_len] = '/';
+    (void)memcpy(full_path + base_len + 1U, path, name_len + 1U);
 
     /* Write atomically */
     const bool success = bwc_write_atomic(full_path, data, length, 0644U);
@@ -340,17 +355,6 @@ bool bw_fileshare_set_change_callback(BwFileShareContext *const ctx,
     (void)callback;
     (void)user_data;
     return true;
-}
-
-/* Autoscan functionality (simplified - uses single thread for now) */
-static void *autoscan_thread(void *arg)
-{
-    BwFileShareContext *ctx = (BwFileShareContext *)arg;
-    while (ctx->is_scanning) {
-        (void)bw_fileshare_scan_directory(ctx);
-        sleep(30);  /* Scan every 30 seconds */
-    }
-    return nullptr;
 }
 
 bool bw_fileshare_start_autoscan(BwFileShareContext *const ctx, const int interval_seconds)

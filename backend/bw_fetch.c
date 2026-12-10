@@ -11,7 +11,11 @@
 #include <unistd.h>
 
 static void seterr(char *e, size_t n, const char *s) {
-    if (e && n) (void)snprintf(e, n, "%s", s);
+    if (!e || !n) return;
+    size_t len = strlen(s);
+    if (len >= n) len = n - 1;
+    memcpy(e, s, len);
+    e[len] = '\0';
 }
 
 bool bw_backend_fetch_bw(const char *url, const char *output, char *error, size_t error_size) {
@@ -26,9 +30,10 @@ bool bw_backend_fetch_bw(const char *url, const char *output, char *error, size_
     const char *request_path = "/binary-web.bwsite";
 
     if (path_start) {
-        size_t domain_len = path_start - (url + 5);
+        const size_t domain_len = (size_t)(path_start - (url + 5));
         if (domain_len < sizeof(domain)) {
-            snprintf(domain, domain_len + 1, "%s", url + 5);
+            (void)memcpy(domain, url + 5, domain_len);
+            domain[domain_len] = '\0';
             request_path = path_start;
         }
     } else {
@@ -47,22 +52,21 @@ bool bw_backend_fetch_bw(const char *url, const char *output, char *error, size_
             goto local_fallback;
         }
 
-        /* Try to connect to known BW Protocol servers */
-        const char *servers[] = {
-            "127.0.0.1:9443",
-            "bw.binaryweb.com:8443",
-            NULL
-        };
+        /* Try to connect to bootstrap BW Protocol peers (BW_BOOTSTRAP env or built-in seeds) */
+        char bootstrap[512];
+        bw_bootstrap_list(bootstrap, sizeof(bootstrap));
 
         bool connected = false;
-        for (int i = 0; servers[i] && !connected; i++) {
-            char server_addr[64];
-            uint16_t server_port = 8443;
-            sscanf(servers[i], "%63[^:]:%hu", server_addr, &server_port);
-
+        char *boot_save = NULL;
+        for (char *tok = strtok_r(bootstrap, ",", &boot_save); tok && !connected;
+             tok = strtok_r(NULL, ",", &boot_save)) {
+            char server_addr[128];
+            uint16_t server_port = bw_default_port();
+            if (!bw_parse_endpoint(tok, server_addr, sizeof(server_addr), &server_port, bw_default_port())) {
+                continue;
+            }
             if (bw_transport_client_connect(client, server_addr, server_port, NULL, NULL)) {
                 connected = true;
-                break;
             }
         }
 

@@ -37,7 +37,11 @@ struct BwSite {
 };
 
 static void set_err(char *error, size_t error_size, const char *s) {
-    if (error && error_size) (void)snprintf(error, error_size, "%s", s);
+    if (!error || !error_size) return;
+    size_t len = strlen(s);
+    if (len >= error_size) len = error_size - 1;
+    memcpy(error, s, len);
+    error[len] = '\0';
 }
 
 static bool read_u8(const uint8_t *p, size_t n, size_t *at, uint8_t *out) {

@@ -23,6 +23,7 @@ int main(int argc, char **argv) {
         return 1;
     }
     int rc = 1;
+    int saw_heading = 0;
     if (strcmp(bw_site_title(site), "Binary Web") != 0) {
         fprintf(stderr, "site title mismatch\n");
         goto done;
@@ -56,7 +57,6 @@ int main(int argc, char **argv) {
         fprintf(stderr, "history forward failed\n");
         goto done;
     }
-    int saw_heading = 0;
     for (size_t i = 0; i < bw_site_current_block_count(site); i++) {
         BwBlock block = bw_site_current_block(site, i);
         if (block.kind == BW_BLOCK_HEADING && block.text && strstr(block.text, "Your source"))

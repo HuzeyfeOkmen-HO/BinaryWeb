@@ -5,7 +5,6 @@ fn main() {
     let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
     let sources: &[&str] = match arch.as_str() {
         "x86_64" => &["asm/crc32_x86_64.S", "asm/ct_memcmp_x86_64.S", "asm/secure_zero_x86_64.S"],
-        "aarch64" => &["asm/crc32_arm64.S", "asm/ct_memcmp_arm64.S"],
         _ => {
             println!("cargo:rustc-cfg=no_asm_crc32");
             return;

@@ -1,6 +1,6 @@
 # BWA (Binary Web Assembly) — formerly BW Language (superseded)
 
-> **Renamed:** This language is now **BWA (Binary Web Assembly)**, rewritten in Rust with x86_64/ARM64 assembly in critical paths. See `docs/BWA-LANGUAGE.md`. The 0.1 profile below is kept for historical reference.
+> **Renamed:** This language is now **BWA (Binary Web Assembly)**, rewritten in Rust with x86_64 assembly in critical paths (ARM64 removed in 1.0.0). See `docs/BWA-LANGUAGE.md`. The 0.1 profile below is kept for historical reference.
 
 This is the first proposed source profile for Binary Web sites. It is intentionally **not HTML/CSS/JavaScript**. Layout, appearance, content, and interaction are described in one typed source language.
 
@@ -45,3 +45,7 @@ site "Binary Web" {
 The initial compiler prototype recognizes `site`, `theme`, `page`, `section`, `title`, `eyebrow`, `heading`, `text`, `button`, and `card`. It validates syntax and emits a versioned BW site package with a compact instruction stream. This is not yet the complete future language: there is no type system, arbitrary expressions, loops, async I/O, full event system, accessibility checker, or native layout engine. Unknown statements must be rejected, not silently ignored.
 
 `button "Label" -> "/route"` is declarative navigation, not arbitrary executable script. A future event model should use explicit capabilities and a sandbox.
+
+## 1.0 transport note
+
+In BinaryWeb 1.0.0, BWA programs are delivered over the E2EE streaming fileshare: ML-KEM handshake + AES-256-GCM session encryption over bwkm raw-IP transport (proto 253). The compiler and runtime are part of the Rust and C cores defined in `docs/ARCHITECTURE.md`.

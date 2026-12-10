@@ -5,7 +5,7 @@
 use std::net::IpAddr;
 use crate::security;
 
-/// Hardware-accelerated CRC32C of a byte slice (x86_64/ARM64 asm, Rust fallback).
+/// Hardware-accelerated CRC32C of a byte slice (x86_64 asm, Rust fallback).
 pub fn checksum(data: &[u8]) -> u32 {
     security::crc32(data)
 }

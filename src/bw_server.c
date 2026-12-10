@@ -26,7 +26,9 @@
 #include "bwc/bw_discovery.h"
 #include "bwc/bw_transport.h"
 #include "bwc/bw_fileshare.h"
+#include "bwc/bw_netaddr.h"
 #include "bwc/bw_uri.h"
+#include "bwc/bwkm.h"
 
 #include <errno.h>
 #include <signal.h>
@@ -52,23 +54,25 @@ static void signal_handler(int signum)
     server_running = 0;
 }
 
-static void print_usage(const char *program_name)
+static void print_usage(const char *program_name, unsigned default_port)
 {
     (void)fprintf(stderr,
         "Usage: %s [OPTIONS]\n\n"
         "Binary Web Protocol Server\n\n"
         "Options:\n"
-        "  -p, --port PORT       Listen port (default: 8443)\n"
+        "  -p, --port PORT       Listen port (default: %u)\n"
         "  -d, --directory DIR   Directory to share (default: ./bw-sites)\n"
         "  --no-discovery        Disable mDNS discovery\n"
         "  --no-fileshare        Disable file sharing\n"
         "  -h, --help            Show this help\n",
-        program_name);
+        program_name, default_port);
 }
 
 int main(int argc, char **argv)
 {
-    const char *port_str = "8443";
+    char default_port_buf[8];
+    (void)snprintf(default_port_buf, sizeof(default_port_buf), "%u", (unsigned)bw_default_port());
+    const char *port_str = default_port_buf;
     const char *directory = "./bw-sites";
     bool enable_discovery = true;
     bool enable_fileshare = true;
@@ -76,7 +80,7 @@ int main(int argc, char **argv)
     /* Parse arguments */
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
-            print_usage(argv[0]);
+            print_usage(argv[0], (unsigned)bw_default_port());
             return EXIT_SUCCESS;
         }
         if (strcmp(argv[i], "-p") == 0 || strcmp(argv[i], "--port") == 0) {
@@ -104,7 +108,7 @@ int main(int argc, char **argv)
             continue;
         }
         (void)fprintf(stderr, "Error: unknown option '%s'\n", argv[i]);
-        print_usage(argv[0]);
+        print_usage(argv[0], (unsigned)bw_default_port());
         return EXIT_FAILURE;
     }
 
@@ -142,7 +146,18 @@ int main(int argc, char **argv)
     for (size_t i = 0; i < BW_SECURITY_NODE_ID_SIZE; i++) {
         (void)printf("%02x", keypair.node_id[i]);
     }
-    (void)printf("\n\n");
+    (void)printf("\n");
+
+    /* Real device identity: what the modem/DHCP sees (interface IP + MAC) */
+    {
+        char identity[160];
+        if (bw_device_identity(nullptr, identity, sizeof(identity))) {
+            (void)printf("Device: %s\n", identity);
+        } else {
+            (void)printf("Device: %s (no physical interface detected)\n", identity);
+        }
+    }
+    (void)printf("\n");
 
     /* Initialize discovery */
     BwDiscoveryContext *discovery = nullptr;
@@ -173,8 +188,9 @@ int main(int argc, char **argv)
         /* Announce presence */
         (void)bw_discovery_announce(discovery, port);
 
-        (void)printf("Discovery started on %s:%d\n",
-                      BW_DISCOVERY_MULTICAST_GROUP, BW_DISCOVERY_MULTICAST_PORT);
+        (void)printf("Discovery started on %s:%d + %s:%d (dual-stack)\n",
+                      BW_DISCOVERY_MULTICAST_GROUP, BW_DISCOVERY_MULTICAST_PORT,
+                      BW_DISCOVERY_MULTICAST_GROUP6, BW_DISCOVERY_MULTICAST_PORT);
     }
 
     /* Initialize fileshare */
@@ -215,6 +231,10 @@ int main(int argc, char **argv)
         return EXIT_FAILURE;
     }
 
+    /* Enable the encrypted handshake: SYN-ACK carries our ML-KEM
+     * public key and clients encapsulate session secrets to it. */
+    (void)bw_transport_server_set_keypair(server, &keypair);
+
     if (!bw_transport_server_start(server)) {
         (void)fprintf(stderr, "Error: failed to start transport server\n");
         bw_transport_server_destroy(server);
@@ -253,34 +273,89 @@ int main(int argc, char **argv)
 
                             /* Parse request path */
                             char request_path[256];
-                            (void)snprintf(request_path, sizeof(request_path), "%.*s", (int)request_length, request_buffer);
+                            size_t request_path_len = request_length;
+                            if (request_path_len >= sizeof(request_path)) {
+                                request_path_len = sizeof(request_path) - 1;
+                            }
+                            (void)memcpy(request_path, request_buffer, request_path_len);
+                            request_path[request_path_len] = '\0';
 
-                            /* Build file path (ensure a '/' separator) */
+                            /* Build file path (ensure a '/' separator).
+                               Reject '..' traversal: the request path
+                               must stay inside the shared directory.
+                               (realpath is not used — the file may not
+                               exist yet for the NOT_FOUND reply path,
+                               and the lexical check below suffices:
+                               any ".." path component is refused.) */
                             char file_path[512];
-                            if (request_path[0] == '/')
+                            bool traversal = false;
+                            {
+                                const char *p = request_path;
+                                while (*p != '\0') {
+                                    if (p[0] == '.' && p[1] == '.' &&
+                                        (p == request_path || p[-1] == '/') &&
+                                        (p[2] == '/' || p[2] == '\0')) {
+                                        traversal = true;
+                                        break;
+                                    }
+                                    p++;
+                                }
+                            }
+                            if (traversal) {
+                                (void)snprintf(file_path, sizeof(file_path), "%s/.bw-denied", directory);
+                            } else if (request_path[0] == '/')
                                 (void)snprintf(file_path, sizeof(file_path), "%s%s", directory, request_path);
                             else
                                 (void)snprintf(file_path, sizeof(file_path), "%s/%s", directory, request_path);
 
-                            /* Try to open and send the file */
+                            /* Streaming fileshare protocol: first an
+                               8-byte little-endian size header (or the
+                               BW_FILESHARE_NOT_FOUND sentinel), then
+                               the body as <=32 KiB messages on the
+                               same stream. The transport encrypts
+                               (E2EE) and fragments every message. */
                             FILE *f = fopen(file_path, "rb");
-                            if (f) {
+                            uint64_t file_size = BW_FILESHARE_NOT_FOUND;
+                            if (f != nullptr) {
                                 fseek(f, 0, SEEK_END);
-                                long size = ftell(f);
+                                const long end_pos = ftell(f);
                                 fseek(f, 0, SEEK_SET);
-                                if (size > 0 && size < 65536) {
-                                    uint8_t *data = malloc((size_t)size);
-                                    if (data) {
-                                        fread(data, 1, (size_t)size, f);
-                                        /* Send on the same stream */
-                                        bw_transport_connection_send(conn, data, (size_t)size, request_stream_id);
-                                        (void)printf("Sent %ld bytes on stream %u\n", size, request_stream_id);
-                                        free(data);
-                                    }
+                                if (end_pos >= 0) {
+                                    file_size = (uint64_t)end_pos;
                                 }
-                                fclose(f);
-                            } else {
+                            }
+                            uint8_t header[BW_FILESHARE_HEADER_SIZE];
+                            for (size_t hi = 0; hi < sizeof(header); hi++) {
+                                header[hi] = (uint8_t)((file_size >> (8 * hi)) & 0xFFU);
+                            }
+                            if (!bw_transport_connection_send(conn, header, sizeof(header), request_stream_id)) {
+                                (void)fprintf(stderr, "bwc: failed to send fileshare header\n");
+                            } else if (f == nullptr) {
                                 (void)printf("File not found: %s\n", file_path);
+                            } else if (file_size == BW_FILESHARE_NOT_FOUND) {
+                                (void)fprintf(stderr, "bwc: failed to size file %s\n", file_path);
+                            } else {
+                                uint8_t chunk[BW_FILE_STREAM_CHUNK];
+                                uint64_t sent = 0;
+                                while (sent < file_size) {
+                                    size_t want = sizeof(chunk);
+                                    if (file_size - sent < (uint64_t)sizeof(chunk)) {
+                                        want = (size_t)(file_size - sent);
+                                    }
+                                    const size_t got = fread(chunk, 1, want, f);
+                                    if (got == 0) {
+                                        break;
+                                    }
+                                    if (!bw_transport_connection_send(conn, chunk, got, request_stream_id)) {
+                                        break;
+                                    }
+                                    sent += got;
+                                }
+                                (void)printf("Sent %llu bytes on stream %u\n",
+                                               (unsigned long long)sent, request_stream_id);
+                            }
+                            if (f != nullptr) {
+                                fclose(f);
                             }
                         }
                     }
@@ -293,6 +368,20 @@ int main(int argc, char **argv)
         if (discovery != nullptr && ++announce_counter >= 300) {
             (void)bw_discovery_announce(discovery, port);
             announce_counter = 0;
+        }
+
+        /* Periodic bwkm connection stats (visible with BW_DEBUG=1) */
+        static int stats_counter = 0;
+        if (++stats_counter >= 300) {
+            struct bwkm_stats stats;
+            stats_counter = 0;
+            if (bwkm_get_stats(server->listen_socket, &stats)) {
+                BW_DEBUG("bwc[server]: bwkm slot=%u peer_open=%u queued=%u peer_queued=%u "
+                         "dropped=%u rx=%llu tx=%llu\n",
+                         stats.slot, stats.peer_open, stats.queued, stats.peer_queued,
+                         stats.dropped, (unsigned long long)stats.rx_total,
+                         (unsigned long long)stats.tx_total);
+            }
         }
 
         bw_sleep_ms(10);

@@ -1,6 +1,5 @@
 mod sandbox;
 mod site;
-mod mpv_child;
 use binaryweb_rust::bwurl::BwUrl;
 use binaryweb_rust::security;
 
@@ -50,7 +49,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut win_w = 1280i32;
     let mut win_h = 720i32;
     let mut now_playing: Option<String> = None;
-    let mut mpv_child: Option<mpv_child::MpvEmbed> = None;
 
     let reg = "/usr/share/fonts/liberation-sans-fonts/LiberationSans-Regular.ttf";
     let bold = "/usr/share/fonts/liberation-sans-fonts/LiberationSans-Bold.ttf";
@@ -207,7 +205,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             address_focus = true;
                         } else if h.route.starts_with("video://") || h.route.ends_with(".mp4") || h.route.ends_with(".mkv") || h.route.ends_with(".webm") {
                             let path = h.route.strip_prefix("video://").unwrap_or(&h.route).to_string();
-                            /* open in a new window (new tab) with mpv */
                             /* open video in a NEW tab; previous tabs stay */
                             let title = path.rsplit('/').next().unwrap_or("Video").to_string();
                             tabs.push(Tab { site: None, video: Some(path.clone()), title });
@@ -407,16 +404,11 @@ let ctop = tabbar + toolbar;
             }
         }
 
-        /* video tab: embed mpv + YouTube layout */
+        /* video tab: placeholder layout (external players removed in 1.0.0) */
         if let Some(np) = tabs[active].video.clone() {
             let vw = (win_w / 2).min(640);
             let vh = vw * 9 / 16;
             let vx = 20; let vy = (tabbar + toolbar + 50) as i32;
-            /* spawn mpv borderless over the video area once per tab switch */
-            if mpv_child.is_none() {
-                let vw = (win_w/2).min(640) as u32; let vh = (vw as i32*9/16) as u32;
-                mpv_child = mpv_child::MpvEmbed::new(vx, vy, vw, vh, &np);
-            }
             draw_border(&mut canvas, vx, vy, vw, vh, accent);
             let cy = vy + vh + 16;
             draw_text(&mut canvas, &fonts.bold, "Comments", vx+8, cy, fg);
@@ -429,9 +421,6 @@ let ctop = tabbar + toolbar;
                 draw_text_fit(&mut canvas,&fonts.regular,&format!("Related {}", i+1),rx+10,ry+20,vw/2-20,fg);
             }
             draw_text_fit(&mut canvas,&fonts.bold,&np,vx,vy-28,win_w-40,fg);
-        } else if mpv_child.is_some() {
-            /* left the video tab: stop mpv */
-            mpv_child = None;
         }
 
         canvas.present();

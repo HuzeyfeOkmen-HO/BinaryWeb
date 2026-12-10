@@ -1,7 +1,6 @@
 # Vulkan renderer status
 
 ## Implemented in the C bring-up target
-
 - SDL3-created Vulkan window and required instance extensions
 - Vulkan 1.1 instance and window surface
 - physical-device selection with graphics + present support; discrete GPUs are preferred, integrated GPUs remain eligible
@@ -16,7 +15,6 @@
 - centralized cleanup for initialized Vulkan resources
 
 ## Not implemented yet
-
 - reliable swapchain rebuild on resize, minimization, or surface loss
 - debug-utils messenger and validation-layer configuration
 - allocator abstraction / VMA integration and GPU resource budgets

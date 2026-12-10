@@ -32,6 +32,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <sched.h>
 #include <unistd.h>
 
 static void bw_sleep_ms(const int milliseconds)
@@ -85,8 +86,9 @@ static bool cmd_discover(BwDiscoveryContext *const discovery, BwSecurityKeyPair 
         for (size_t j = 0; j < BW_DISCOVERY_NODE_ID_SIZE; j++) {
             (void)printf("%02x", peers[i].node_id[j]);
         }
-        (void)printf(" @ %s:%u (latency: %ums)\n",
-                      peers[i].address, peers[i].port, peers[i].latency_ms);
+        (void)printf(" @ %s:%u mac %s (latency: %ums)\n",
+                      peers[i].address, peers[i].port,
+                      peers[i].mac[0] ? peers[i].mac : "-", peers[i].latency_ms);
     }
 
     return true;
@@ -108,7 +110,8 @@ static bool cmd_list(BwDiscoveryContext *const discovery)
         for (size_t j = 0; j < 8; j++) {
             (void)printf("%02x", peers[i].node_id[j]);
         }
-        (void)printf("... @ %s:%u\n", peers[i].address, peers[i].port);
+        (void)printf("... @ %s:%u mac %s\n", peers[i].address, peers[i].port,
+                      peers[i].mac[0] ? peers[i].mac : "-");
     }
 
     return true;
@@ -140,6 +143,7 @@ static bool cmd_connect(const char *const address, const uint16_t port)
     }
 
     (void)printf("Connected successfully!\n");
+    BW_DEBUG("bwc[client]: transport connected via bwkm slot 1 to %s:%u\n", address, (unsigned)port);
 
     /* TODO: Implement actual data transfer */
 
@@ -153,6 +157,8 @@ static bool cmd_connect(const char *const address, const uint16_t port)
 
 static bool cmd_get(const char *const uri, BwDiscoveryContext *const discovery, BwSecurityKeyPair *const keypair)
 {
+    (void)discovery;
+    (void)keypair;
     (void)printf("Getting content from %s...\n", uri);
 
     /* Parse URI */
@@ -162,20 +168,22 @@ static bool cmd_get(const char *const uri, BwDiscoveryContext *const discovery, 
         return false;
     }
 
-    /* Extract host and port from URI */
-    char address[64] = "127.0.0.1";
-    uint16_t port = 8443;
+    /* Extract host and port from URI (defaults from BW_HOST/BW_PORT config) */
+    char address[64] = {0};
+    bw_copy_text(address, sizeof(address), bw_default_host());
+    uint16_t port = bw_default_port();
 
     if (strlen(parsed.domain) > 0) {
         /* Check if domain contains a port */
         char *colon = strchr(parsed.domain, ':');
         if (colon) {
             *colon = '\0';
-            strncpy(address, parsed.domain, sizeof(address) - 1);
             port = (uint16_t)atoi(colon + 1);
-        } else {
-            strncpy(address, parsed.domain, sizeof(address) - 1);
         }
+        size_t addr_len = strlen(parsed.domain);
+        if (addr_len >= sizeof(address)) addr_len = sizeof(address) - 1;
+        (void)memcpy(address, parsed.domain, addr_len);
+        address[addr_len] = '\0';
     }
 
     (void)printf("Connecting to %s:%u...\n", address, port);
@@ -186,9 +194,19 @@ static bool cmd_get(const char *const uri, BwDiscoveryContext *const discovery, 
         return false;
     }
 
-    /* Connect with keypair for encryption (NULL for demo mode) */
-    if (!bw_transport_client_connect(client, address, port, nullptr, nullptr)) {
+    /* Fresh ephemeral keypair: the server always completes the
+       ML-KEM handshake, so plaintext demo mode is gone. */
+    BwSecurityKeyPair ephemeral;
+    if (!bw_security_generate_keypair(&ephemeral)) {
+        (void)fprintf(stderr, "Error: failed to generate keypair\n");
+        bw_transport_client_destroy(client);
+        return false;
+    }
+
+    /* Connect with keypair for encryption */
+    if (!bw_transport_client_connect(client, address, port, &ephemeral, nullptr)) {
         (void)fprintf(stderr, "Error: failed to connect\n");
+        bw_security_secure_zero(&ephemeral, sizeof(ephemeral));
         bw_transport_client_destroy(client);
         return false;
     }
@@ -204,6 +222,7 @@ static bool cmd_get(const char *const uri, BwDiscoveryContext *const discovery, 
         (void)fprintf(stderr, "Error: failed to create stream\n");
         bw_transport_client_disconnect(client);
         bw_transport_client_destroy(client);
+        bw_security_secure_zero(&ephemeral, sizeof(ephemeral));
         return false;
     }
 
@@ -214,53 +233,123 @@ static bool cmd_get(const char *const uri, BwDiscoveryContext *const discovery, 
         (void)fprintf(stderr, "Error: failed to send request\n");
         bw_transport_client_disconnect(client);
         bw_transport_client_destroy(client);
+        bw_security_secure_zero(&ephemeral, sizeof(ephemeral));
         return false;
     }
 
-    /* Receive response (retry; skip our own echoed request on raw socket) */
+    /* Streaming receive: 8-byte size header message, then body
+       messages until the advertised size is complete. The idle
+       timer resets on every message, so a slow-but-alive transfer
+       never times out while a dead peer is detected after ~30 s
+       of silence. */
     uint8_t response_buffer[65536];
-    size_t response_length = 0;
-    bool got = false;
-    for (int attempt = 0; attempt < 100 && !got; attempt++) {
-        uint32_t recv_stream = 0;
-        if (bw_transport_client_receive(client, response_buffer, sizeof(response_buffer), &response_length, &recv_stream)) {
-            /* skip the raw-socket echo of our own request */
-            if (response_length == strlen(request_data) &&
-                memcmp(response_buffer, request_data, response_length) == 0) {
-                usleep(20000);
-                continue;
-            }
-            if (response_length > 0) { got = true; stream_id = recv_stream; }
-        }
-        usleep(20000);
-    }
-    if (!got) {
-        (void)fprintf(stderr, "Error: no response from server\n");
-        bw_transport_client_disconnect(client);
-        bw_transport_client_destroy(client);
-        return false;
-    }
-
-    (void)printf("Received %zu bytes\n", response_length);
-
-    /* Save to file */
     char output_path[256];
     const char *filename = strrchr(parsed.path, '/');
     if (filename && strlen(filename) > 1) {
         filename++; /* Skip the / */
+    } else if (parsed.path[0] != '\0' && strcmp(parsed.path, "/") != 0) {
+        filename = parsed.path;
     } else {
         filename = "content";
     }
-    (void)snprintf(output_path, sizeof(output_path), "downloaded-%s.bwsite", filename);
-    FILE *f = fopen(output_path, "wb");
-    if (f != nullptr) {
-        fwrite(response_buffer, 1, response_length, f);
-        fclose(f);
-        (void)printf("Saved to %s\n", output_path);
+    /* Save under the original filename (basename of the URL path;
+       extension preserved, e.g. profile_picture.jxl stays .jxl). */
+    (void)snprintf(output_path, sizeof(output_path), "%.255s", filename);
+
+    uint64_t file_size = 0;
+    uint64_t received = 0;
+    bool have_header = false;
+    bool failed = false;
+    FILE *out = nullptr;
+    int idle_attempts = 0;
+    while (!failed) {
+        size_t response_length = 0;
+        uint32_t recv_stream = 0;
+        const bool got_msg =
+            bw_transport_client_receive(client, response_buffer, sizeof(response_buffer),
+                                        &response_length, &recv_stream) &&
+            response_length > 0;
+        if (!got_msg) {
+            /* Transport receive already polls briefly; a short
+               yield avoids busy-spinning without throttling ACK
+               generation (previous 20 ms sleep). ~30 s silence
+               budget at ~50 us/turn would spin too long, so count
+               turns against a generous cap instead. */
+            if (++idle_attempts > 200000) {
+                failed = true;
+            } else {
+                (void)sched_yield();
+            }
+            continue;
+        }
+        idle_attempts = 0;
+
+        if (!have_header) {
+            /* skip the raw-socket echo of our own request */
+            if (response_length == strlen(request_data) &&
+                memcmp(response_buffer, request_data, response_length) == 0) {
+                continue;
+            }
+            if (response_length != BW_FILESHARE_HEADER_SIZE) {
+                (void)fprintf(stderr, "Error: bad response header (%zu bytes)\n", response_length);
+                failed = true;
+                break;
+            }
+            for (size_t i = 0; i < BW_FILESHARE_HEADER_SIZE; i++) {
+                file_size |= (uint64_t)response_buffer[i] << (8 * i);
+            }
+            if (file_size == BW_FILESHARE_NOT_FOUND) {
+                (void)fprintf(stderr, "Error: file not found on server\n");
+                failed = true;
+                break;
+            }
+            have_header = true;
+            out = fopen(output_path, "wb");
+            if (out == nullptr) {
+                (void)fprintf(stderr, "Error: cannot create %s\n", output_path);
+                failed = true;
+                break;
+            }
+            if (file_size == 0) {
+                break;
+            }
+            continue;
+        }
+
+        if (out == nullptr || received + response_length > file_size) {
+            (void)fprintf(stderr, "Error: received more data than advertised\n");
+            failed = true;
+            break;
+        }
+        if (fwrite(response_buffer, 1, response_length, out) != response_length) {
+            (void)fprintf(stderr, "Error: failed to write %s\n", output_path);
+            failed = true;
+            break;
+        }
+        received += response_length;
+        if (received == file_size) {
+            break;
+        }
     }
+    if (out != nullptr) {
+        fclose(out);
+    }
+    if (failed || !have_header || received != file_size) {
+        (void)fprintf(stderr, "Error: download failed (%llu of %llu bytes)\n",
+                      (unsigned long long)received, (unsigned long long)file_size);
+        (void)unlink(output_path);
+        bw_transport_client_disconnect(client);
+        bw_transport_client_destroy(client);
+        bw_security_secure_zero(&ephemeral, sizeof(ephemeral));
+        return false;
+    }
+
+    (void)printf("Received %llu bytes\n", (unsigned long long)received);
+    (void)printf("Saved to %s\n", output_path);
 
     bw_transport_client_disconnect(client);
     bw_transport_client_destroy(client);
+    bw_security_secure_zero(&ephemeral, sizeof(ephemeral));
     return true;
 }
 

@@ -16,7 +16,6 @@ static int cmd_add(const char *path) {
     snprintf(v.path, sizeof v.path, "%s", path);
     v.created_at = (int64_t)time(NULL);
     /* set uploader = current session (0 if not logged in) */
-    extern int64_t bt_db_session(BtDb*);
     v.uploader = bt_db_session(db);
     int64_t id = bt_db_insert_video(db, &v);
     bt_db_close(db);

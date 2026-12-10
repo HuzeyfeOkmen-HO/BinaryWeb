@@ -7,7 +7,11 @@
 #include <sys/stat.h>
 
 static void err(char *out, size_t n, const char *s) {
-    if (out && n) (void)snprintf(out, n, "%s", s);
+    if (!out || !n) return;
+    size_t len = strlen(s);
+    if (len >= n) len = n - 1;
+    memcpy(out, s, len);
+    out[len] = '\0';
 }
 
 static uint32_t crc32_simple(const uint8_t *p, size_t n) {

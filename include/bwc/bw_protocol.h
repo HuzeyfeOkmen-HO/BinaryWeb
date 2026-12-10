@@ -8,8 +8,9 @@
  * BW frames are carried directly over IP, no TCP/UDP header. */
 #define IPPROTO_BW 253
 
-/* Custom port space (multiplexed inside BW frames, not OS ports). */
-#define BW_PORT_DEFAULT 8443
+/* Custom port space (multiplexed inside BW frames, not OS ports).
+ * Default lives in bw_netaddr.h (single source of truth). */
+#include "bwc/bw_netaddr.h"
 #define BW_PORT_MAX 65535
 
 #endif

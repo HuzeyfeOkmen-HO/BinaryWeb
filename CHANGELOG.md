@@ -2,42 +2,48 @@
 
 All notable changes to BinaryWeb are documented here.
 
+## [1.0.0] — 2026-12-10
+
+### Security (x86_64 Assembly only)
+- Removed all ARM64/aarch64 code (Rust asm, security arch).
+- AES-NI / PCLMULQDQ assembly kernels kept; CRC32C hardware path simplified to a
+  single 32-bit accumulator (crc32l/crc32b; crc32q removed).
+- Kernel `bwkm.ko`: added SSE4.1 fast `memcpy` (16B `movdqu`) and constant-time
+  `memcmp` (`pcmpeqb` + `ptest`) as x86_64 inline assembly; added CPU feature
+  detection for SSE4.1/AVX alongside CRC32.
+
+### Kernel module (`kernel/bwkm.c`, `bwkm.ko`)
+- `bw_write_net` now returns the actual `kernel_sendmsg` result instead of always
+  returning `n`.
+- `BWKM_NET_PEER` / `BWKM_NET_LISTEN` ioctls require `CAP_NET_RAW`.
+
+### Transport (src/bw_transport.c)
+- stream_id is now used as big-endian AAD in AES-256-GCM (both encrypt and
+  decrypt paths).
+- Leg-2 replay downgrade fixed: an encapsulated-secret SYN with no matching
+  pending handshake entry is dropped instead of creating a plaintext connection.
+- SYN from an established src_port is dropped (never tears down an ESTABLISHED
+  encrypted session).
+- SYN_RECEIVED connections expire after 30 s; ESTABLISHED connections idle
+  for >5 s are recycled when a new SYN arrives, and an ESTABLISHED idle sweep
+  closes them after 60 s.
+- Client disconnect now sends a FIN frame (via `bw_transport_connection_close`)
+  before closing, so the server cleanly closes the connection.
+- Client saves downloads under their original server-side filename
+  (e.g. `profile_picture.jxl` instead of `downloaded-*.bwsite`).
+
+### Security fixes applied (audits)
+- Directory traversal (`..`) rejection in the fileshare server.
+- Tiny-frame decrypt bypass guard (undersized encrypted frame drops).
+- Client ACK `bytes_in_flight` underflow guard.
+- Nonce base changed from 4 to 8 bytes.
+
+### Tests
+- Rust: 36 passed (x86_64 assembly vector tests).
+- C ctest: 7 entries, 100% pass (5 live with module, 2 skip without).
+- NET e2e: 3 consecutive downloads, byte-identical (SHA-256 verified).
+
 ## [0.2.0] — 2026-11-28
 
-### Language
-- Renamed BW → **BWA (Binary Web Assembly)**, rewritten in Rust.
-- New C-style syntax: `site Name(void) { ... }`, `page("/", { ... })`, `button("x","y")`.
-- Added statements: `anim("slide")`, `rss("url")`, `video("path")`, `card("name", {})`.
-
-### Transport (BWT — BinaryWeb Transport)
-- Replaced raw sockets with an independent L4 protocol over a loadable kernel module (`bwkm.ko`, `/dev/bwkm`).
-- Directional ring buffer (server↔client), deterministic slots (server=0, client=1) via ioctl.
-- Non-blocking I/O, IPv4 encapsulation (proto 253) fallback to TUN for real networks.
-- Reliability: ACK + retransmit + RTT + congestion control. No TCP/UDP.
-- 1-bit connection check (`bw_tun_ping`).
-- Dual-stack (IPv4 + IPv6).
-
-### Security (Rust, opt-disabled)
-- Removed C `bw_security.c`; rewrote in Rust (`bwsc.rs` / libbwsc) with `#[inline(never)]`.
-- XChaCha20-Poly1305 AEAD, SHA-256, constant-time compare, secure zero/alloc/free.
-- Hardware-accelerated CRC32C (x86_64/ARM64 assembly) for package verification.
-- Package format now uses CRC32C (Castagnoli).
-
-### Browser
-- Removed Qt/GTK frontends; new SDL3 browser (`bw-browser`) in Rust.
-- Vulkan renderer (ash) with OpenGL fallback; FFmpeg (ffmpeg-next) decode.
-- Multi-tab, YouTube-style video layout, rounded anti-aliased UI, themes.
-- libbwurl (bw:// resolution) + DHT scaffold.
-
-### Kernel
-- `bwkm.ko` loadable module (C): `/dev/bwkm` char device for same-host BW transport.
-
-### Sandbox & DDoS
-- Landlock-based filesystem sandbox (`sandbox.rs`).
-- Token-bucket rate limiter (`protector.rs`).
-
-### Fixes
-- Fixed same-host raw-socket loopback (replaced by kernel char device).
-- Fixed duplicate-IP (deterministic slots).
-- Fixed stream auto-creation on server.
-- Reduced RAM (ring 256→64, buffers 64K→2K).
+See previous changelog (language rename, BWT over kernel module, Rust security,
+SDL3 browser, Vulkan probe, sandbox/DDoS).

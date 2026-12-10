@@ -167,11 +167,13 @@ static int parse_block(Parser *p, Buffer *b) {
         if (word(p,"theme")) { if(!parse_theme(p,b))return 0; continue; }
         if (word(p,"page")||word(p,"section")||word(p,"card")) {
             uint8_t op = word(p,"page")?OP_PAGE:word(p,"section")?OP_SECTION:OP_CARD;
-            if(!parse_container(p,b,op))return 0; continue;
+            if (!parse_container(p,b,op)) return 0;
+            continue;
         }
         if (word(p,"title")||word(p,"eyebrow")||word(p,"heading")||word(p,"text")||word(p,"anim")) {
             uint8_t op = word(p,"title")?OP_TITLE:word(p,"eyebrow")?OP_EYEBROW:word(p,"heading")?OP_HEADING:word(p,"anim")?OP_ANIM:OP_TEXT;
-            if(!parse_simple(p,b,NULL,op))return 0; continue;
+            if (!parse_simple(p,b,NULL,op)) return 0;
+            continue;
         }
         if (word(p,"button")) { if(!parse_button(p,b))return 0; continue; }
         if (word(p,"rss")) {
@@ -181,7 +183,8 @@ static int parse_block(Parser *p, Buffer *b) {
             char url[MAX_TEXT]; strcpy(url,cur(p)->text); p->i++;
             if(!expect(p,T_RPAREN,"expected ')'"))return 0;
             if(!expect(p,T_SEMI,"expected ';'"))return 0;
-            if(!emit1(b,OP_RSS,url))return 0; continue;
+            if (!emit1(b,OP_RSS,url)) return 0;
+            continue;
         }
         return fail(p,"unknown BW statement (not silently ignored)");
     }
@@ -197,13 +200,15 @@ static int compile_source(const char *src, const char *path, Buffer *out) {
     int ok = 1;
     if (!word(&p,"site")) ok = fail(&p,"source must start with 'site'");
     else p.i++;
-    if (ok && cur(&p)->kind != T_WORD) ok = fail(&p,"expected site name identifier");
+    if (ok && cur(&p)->kind != T_WORD && cur(&p)->kind != T_STRING) ok = fail(&p,"expected site name identifier or quoted name");
     char name[MAX_TEXT]="";
     if (ok) { strcpy(name,cur(&p)->text); p.i++; }
-    if (ok && !expect(&p,T_LPAREN,"expected '(' after site name")) ok = 0;
-    if (ok && !word(&p,"void")) ok = fail(&p,"expected 'void' in site declaration");
-    else if (ok) p.i++;
-    if (ok && !expect(&p,T_RPAREN,"expected ')' after void")) ok = 0;
+    if (ok && cur(&p)->kind == T_LPAREN) {
+        p.i++;
+        if (!word(&p,"void")) ok = fail(&p,"expected 'void' in site declaration");
+        else p.i++;
+        if (ok && !expect(&p,T_RPAREN,"expected ')' after void")) ok = 0;
+    }
     if (ok && !expect(&p,T_LBRACE,"expected '{'")) ok = 0;
     if (ok) ok = emit1(out,OP_SITE_TITLE,name);
     if (ok) ok = parse_block(&p,out);

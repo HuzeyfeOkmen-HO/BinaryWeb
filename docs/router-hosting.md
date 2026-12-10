@@ -33,6 +33,20 @@ The second form only works if a real HTTP server is running and serving that pat
 
 ## 4. Temporary download cleanup
 
-For a remote URL, BWC downloads to a restrictive temporary file, validates the BWPkg header, decompresses and checks CRC32, generates C from the supported BWIR instructions, compiles a native program with GCC, and runs it. If the program exits successfully, BWC removes the local temporary package and its generated source/executable. The original package on the router/server is not deleted. If downloading itself fails, BWC removes the partial file. If a fully downloaded package fails validation, compilation, or execution, BWC retains it under `/tmp` for troubleshooting.
+For a remote URL, BWC downloads to a restrictive temporary file, validates the BWPkg header, decompresses and checks CRC32C, generates C from the supported BWIR instructions, compiles a native program with GCC, and runs it. If the program exits successfully, BWC removes the local temporary package and its generated source/executable. The original package on the router/server is not deleted. If downloading itself fails, BWC removes the partial file. If a fully downloaded package fails validation, compilation, or execution, BWC retains it under `/tmp` for troubleshooting.
 
-CRC32 detects accidental damage but is not a signature. Package signing is not implemented yet. Current BWIR packages support only `InitBW`, print/debug text, and `FinishBW`.
+CRC32C detects accidental damage but is not a signature. Package signing is not implemented yet. Current BWIR packages support only `InitBW`, print/debug text, and `FinishBW`.
+
+## 5. BW Protocol native path (1.0.0)
+
+On the same host (or LAN), prefer the BW-native E2EE path:
+
+```sh
+# Server (requires bwkm kernel module loaded)
+./build/bw-server --port 8443 --directory bw-sites &
+
+# Client (two-legged ML-KEM + AES-256-GCM session encryption)
+./build/bw-client get bw://127.0.0.1:8443/profile_picture.jxl
+```
+
+No HTTP URL or port forwarding is needed because the bwkm module carries frames over raw IP proto 253 and the kernel module routes by configured peer.

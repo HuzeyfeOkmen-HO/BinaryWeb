@@ -195,7 +195,11 @@ bool bw_uri_parse_path(const char *const uri, uint8_t *const node_id,
         (void)memcpy(node_id, parsed.node_id, BW_URI_NODE_ID_SIZE);
     }
     if (path != nullptr && path_size > 0U) {
-        (void)snprintf(path, path_size, "%s", parsed.path);
+        const size_t path_len = strlen(parsed.path);
+        if (path_len + 1 > path_size) {
+            return false; /* path does not fit — never silently truncate */
+        }
+        (void)memcpy(path, parsed.path, path_len + 1);
     }
 
     return true;

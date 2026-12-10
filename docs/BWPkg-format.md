@@ -1,6 +1,6 @@
 # Binary Web Package (BWPkg) — format draft 1.0
 
-This is the initial prototype format used by `bwc --package`. It is a custom container, **not a ZIP-compatible archive**. The payload is compressed losslessly with a zlib-wrapped DEFLATE stream.
+This is the initial prototype format used by `bwc --package`. It is a custom container, **not a ZIP-compatible archive**. The payload is compressed losslessly with a zlib-wrapped DEFLATE stream. Crypto is BinaryWeb-owned (x86_64 Assembly).
 
 ## Outer package header
 
@@ -18,10 +18,12 @@ All integer fields are little-endian. The fixed header is 48 bytes.
 | 20 | 4 | Flags | bit 0 means debug instructions are included |
 | 24 | 8 | Uncompressed size | Number of bytes in the BWIR payload |
 | 32 | 8 | Compressed size | Number of bytes following the header |
-| 40 | 4 | CRC32 | CRC32 of the uncompressed BWIR payload |
+| 40 | 4 | CRC32C | CRC32C (Castagnoli) of the uncompressed BWIR payload |
 | 44 | 4 | Reserved | Must be zero in version 1.0 |
 
-A reader rejects unknown major versions, unsupported compression methods, inconsistent sizes, non-zero reserved fields, invalid CRC32, and malformed instruction streams. The current implementation caps package and decompressed payload sizes at 64 MiB.
+A reader rejects unknown major versions, unsupported compression methods, inconsistent sizes, non-zero reserved fields, invalid CRC32C, and malformed instruction streams. The current implementation caps package and decompressed payload sizes at 64 MiB.
+
+CRC32C detects accidental corruption; it is **not** a cryptographic signature and does not prove who created the package.
 
 ## Decompressed BWIR payload
 
@@ -77,6 +79,6 @@ The HTTP URL above is an example; the server must actually publish the file at t
 
 `bwc run` is a client; it does **not** turn the modem into a web server. The host must provide a real HTTP/HTTPS URL for the package. A router's USB file-sharing feature does not automatically imply HTTP/HTTPS file hosting; confirm that capability in the router interface before assuming a URL path exists. Avoid exposing router administration, SMB, or plain FTP to the public internet.
 
-CRC32 detects accidental corruption; it is **not** a cryptographic signature and does not prove who created the package. HTTPS protects the transfer to the requested hostname, but signed packages and author identity verification are not implemented yet. BWPkg 1.0 supports only a tiny BWIR instruction set (`InitBW`, output/debug text, and `FinishBW`) and cannot currently request arbitrary shell commands or filesystem/network operations.
+CRC32C detects accidental corruption; it is **not** a cryptographic signature and does not prove who created the package. HTTPS protects the transfer to the requested hostname, but signed packages and author identity verification are not implemented yet. BWPkg 1.0 supports only a tiny BWIR instruction set (`InitBW`, output/debug text, and `FinishBW`) and cannot currently request arbitrary shell commands or filesystem/network operations.
 
 Version 1.0 is an experimental prototype format. It does not yet include signatures, asset sections, remote package metadata, or a general device runtime.

@@ -4,5 +4,23 @@ build-*/
 *.a
 *.so
 *.core
+*.ko
 rust/target/
 .kilo
+benchmark/
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+Makefile
+testing/
+*.cmd
+*.cmd.tmp
+kernel/.Module.symvers
+kernel/.Module.symvers.cmd
+kernel/.bwkm.ko.cmd
+kernel/.bwkm.mod.o.cmd
+kernel/.bwkm.o.cmd
+
+# Personal media / large test files (keep repo lean)
+profile_picture.jxl
+bw-sites/*.jxl

@@ -22,12 +22,17 @@ fn main() {
     let mut buf = [0u8; 2048];
     if role == "server" {
         loop {
-            let n = t.recv(&mut buf);
-            if n > 0 { t.send(&buf[..n]); let mut so = std::io::stdout(); let _ = writeln!(so, "echoed {} bytes", n); }
+            if let Some(frame) = t.recv(&mut buf) {
+                let n = frame.len();
+                t.send(&frame, [10, 9, 0, 2], [10, 9, 0, 1]);
+                let mut so = std::io::stdout();
+                let _ = writeln!(so, "echoed {} bytes", n);
+            }
         }
     } else {
-        t.send(b"BW-PING");
-        let n = t.recv(&mut buf);
-        println!("client got {} bytes: {:?}", n, &buf[..n.min(16)]);
+        t.send(b"BW-PING", [10, 9, 0, 1], [10, 9, 0, 2]);
+        if let Some(frame) = t.recv(&mut buf) {
+            println!("client got {} bytes: {:?}", frame.len(), &frame[..frame.len().min(16)]);
+        }
     }
 }

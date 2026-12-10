@@ -9,35 +9,21 @@
 static TTF_Font *g_font = NULL, *g_font_small = NULL, *g_font_big = NULL;
 #endif
 
-static SDL_Color hexcolor(const char *hex, SDL_Color fb) {
-    if (!hex || hex[0] != '#' || strlen(hex) < 7) return fb;
-    char buf[8]; memcpy(buf, hex+1, 6); buf[6] = 0;
-    long v = strtol(buf, NULL, 16);
-    return (SDL_Color){ (Uint8)(v>>16), (Uint8)(v>>8), (Uint8)v, 255 };
-}
-
-static void fill_circle(SDL_Renderer *r, float cx, float cy, float rad) {
-    for (float dy = -rad; dy <= rad; dy += 1.0f) {
-        float dx = sqrtf(rad*rad - dy*dy);
-        if (dx > 0) SDL_RenderLine(r, cx - dx, cy + dy, cx + dx, cy + dy);
-    }
-}
-
 /* Render an anti-aliased rounded rectangle into a cached texture (4x supersampled). */
 static SDL_Texture *make_rounded_tex(SDL_Renderer *r, int w, int h, float rad, SDL_Color c) {
     const int SS = 8;
     int W = w * SS, H = h * SS;
     SDL_Surface *sf = SDL_CreateSurface(W, H, SDL_PIXELFORMAT_RGBA32);
     if (!sf) return NULL;
-    SDL_memset(sf->pixels, 0, (size_t)sf->pitch * H);
+    SDL_memset(sf->pixels, 0, (size_t)sf->pitch * (size_t)H);
     Uint8 *px = sf->pixels;
     int stride = sf->pitch;
-    float r2 = rad * SS;
+    float r2 = rad * (float)SS;
     for (int y = 0; y < H; y++) {
         for (int x = 0; x < W; x++) {
             /* signed distance to rounded-rect */
-            float qx = fabsf(x + 0.5f - W/2.0f) - (W/2.0f - r2);
-            float qy = fabsf(y + 0.5f - H/2.0f) - (H/2.0f - r2);
+            float qx = fabsf((float)x + 0.5f - (float)W / 2.0f) - ((float)W / 2.0f - r2);
+            float qy = fabsf((float)y + 0.5f - (float)H / 2.0f) - ((float)H / 2.0f - r2);
             float ax = qx > 0 ? qx : 0, ay = qy > 0 ? qy : 0;
             float dist = sqrtf(ax*ax + ay*ay) + fminf(fmaxf(qx, qy), 0) - r2;
             float alpha = fmaxf(fminf(0.5f - dist, 1.0f), 0.0f);
@@ -89,7 +75,7 @@ static void gradient_bg(SDL_Renderer *r, SDL_Color top, SDL_Color bot) {
 static void shadow(SDL_Renderer *r, SDL_FRect rc, float rad) {
     for (int i = 4; i >= 1; i--) {
         SDL_Color sc = {0,0,0,(Uint8)(30 - i*5)};
-        rounded_rect(r, (SDL_FRect){rc.x - i, rc.y - i + 4, rc.w + 2*i, rc.h + 2*i}, rad + i, sc);
+        rounded_rect(r, (SDL_FRect){rc.x - (float)i, rc.y - (float)i + 4.0f, rc.w + 2.0f * (float)i, rc.h + 2.0f * (float)i}, rad + (float)i, sc);
     }
 }
 
@@ -226,10 +212,10 @@ int main(int argc, char **argv) {
         hit_count = 0;
         SDL_SetRenderDrawColor(r, surface.r, surface.g, surface.b, 255);
         SDL_RenderFillRect(r, &(SDL_FRect){0,0,9999,TABBAR});
-        float tabw = (tab_count > 0) ? (1100.0f / (tab_count + 1)) : 200.0f;
+        float tabw = (tab_count > 0) ? (1100.0f / (float)(tab_count + 1)) : 200.0f;
         if (tabw < 60) tabw = 60;
         for (int t = 0; t < tab_count; t++) {
-            float tx = 10 + t * tabw;
+            float tx = 10.0f + (float)t * tabw;
             SDL_Color tc = (t == active) ? bg : surface;
             SDL_SetRenderDrawColor(r, tc.r, tc.g, tc.b, 255);
             rounded_rect(r, (SDL_FRect){tx,6,tabw-6,28}, 8, tc);
@@ -238,7 +224,7 @@ int main(int argc, char **argv) {
             strcpy(hits[hit_count].route, route); hits[hit_count].rect = (SDL_FRect){tx,6,tabw-6,28}; hits[hit_count].is_button = 0; hit_count++;
         }
         /* + button */
-        float px = 10 + tab_count * tabw;
+        float px = 10.0f + (float)tab_count * tabw;
         SDL_SetRenderDrawColor(r, accent.r, accent.g, accent.b, 255);
         rounded_rect(r, (SDL_FRect){px,6,28,28}, 8, accent);
         draw_text(r, "+", px+9, 10, 16, (SDL_Color){255,255,255,255});
@@ -288,8 +274,8 @@ int main(int argc, char **argv) {
                         { SDL_FRect btn = {60, y, 180, 40};
                           bool hover = mx>=btn.x&&mx<=btn.x+btn.w&&my>=btn.y&&my<=btn.y+btn.h;
                           shadow(r, btn, 10);
-                          SDL_Color bc = hover ? (SDL_Color){ (Uint8)(accent.r+40>255?255:accent.r+40), (Uint8)(accent.g+40>255?255:accent.g+40), (Uint8)(accent.b+40>255?255:accent.b+40), 255 } : accent;
-                          rounded_rect(r, btn, 10, bc);
+                          SDL_Color btnc = hover ? (SDL_Color){ (Uint8)(accent.r+40>255?255:accent.r+40), (Uint8)(accent.g+40>255?255:accent.g+40), (Uint8)(accent.b+40>255?255:accent.b+40), 255 } : accent;
+                          rounded_rect(r, btn, 10, btnc);
                           draw_text(r, b.text?b.text:"", 76, y+9, 16, (SDL_Color){255,255,255,255});
                           if (hit_count < 128) { hits[hit_count].rect = btn; snprintf(hits[hit_count].route, sizeof hits[hit_count].route, "%s", b.extra?b.extra:"/"); hits[hit_count].is_button = 1; hit_count++; }
                           y += 50; }
@@ -314,7 +300,7 @@ int main(int argc, char **argv) {
         if (bench) {
             bench_frames++;
             if (bench_frames >= 600) {
-                double secs = (SDL_GetTicks() - bench_start) / 1000.0;
+                double secs = (double)(SDL_GetTicks() - bench_start) / 1000.0;
                 printf("BENCH: %d frames in %.2fs = %.1f FPS\n", bench_frames, secs, bench_frames/secs);
                 running = false;
             }
